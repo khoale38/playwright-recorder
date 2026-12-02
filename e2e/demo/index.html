@@ -31,6 +31,12 @@
     </section>
 
     <section>
+      <label>Item name <input id="itemName" /></label>
+      <button type="button" id="addItem">Add item</button>
+      <ul id="items"></ul>
+    </section>
+
+    <section>
       <div class="menu" id="account-menu">
         <button type="button">Account</button>
         <ul><li><a href="#settings" onclick="out2.textContent = 'Settings opened'">Settings</a></li></ul>
@@ -55,6 +61,12 @@
     <a href="page2.html">Go to page 2</a>
 
     <script>
+      document.getElementById('addItem').addEventListener('click', () => {
+        const li = document.createElement('li');
+        li.textContent = document.getElementById('itemName').value;
+        document.getElementById('items').appendChild(li);
+      });
+
       const menu = document.getElementById('account-menu');
       menu.addEventListener('mouseenter', () => setTimeout(() => menu.classList.add('open'), 50));
       menu.addEventListener('mouseleave', () => menu.classList.remove('open'));

@@ -33,6 +33,38 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
 | Alt+click | `toHaveText`, `toHaveValue`, `toBeChecked`, `toBeVisible` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
 
+### Dynamic tests
+
+With **Dynamic** on (the default), the generated spec isn't tied to one tenant or one dataset:
+
+```ts
+test.use({ baseURL: process.env.BASE_URL ?? 'https://dev-tenant.example.com' });
+
+const runId = Date.now().toString(36);          // only with "Unique text per run"
+const data = {
+  email: 'a@b.co',
+  itemName: `Report Q4-${runId}`,
+  ...JSON.parse(process.env.E2E_DATA ?? '{}'),
+};
+
+test('recorded flow', async ({ page }) => {
+  await page.goto('/index.html');
+  await page.getByRole('textbox', { name: 'Item name' }).fill(data.itemName);
+  await page.getByRole('button', { name: 'Add item' }).click();
+  await expect(page.getByText(data.itemName, { exact: true })).toBeVisible();
+});
+```
+
+- **URLs** on the recorded origin become relative paths. Point the test at another tenant with `BASE_URL`.
+- **Typed values and selects** move into a `data` object, with keys named after the field label. Override any of them with `E2E_DATA='{"email":"qa@example.com"}'`.
+- **Later references** to a typed value, in assertions or locators such as a row with the name you just created, use `data.<key>`, so they follow overrides.
+- **Unique text per run** (off by default) adds `-${runId}` to free-text fields, so records you create don't collide between runs. It skips email, number, date, search and filter fields.
+- Passwords always come from `E2E_PASSWORD`.
+
+```bash
+BASE_URL=https://other-tenant.example.com E2E_DATA='{"itemName":"Smoke job"}' npx playwright test
+```
+
 ### Mouse tracker
 
 The content script samples the cursor every ~40ms. It's used to:

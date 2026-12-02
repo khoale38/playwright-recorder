@@ -51,6 +51,9 @@ try {
   await page.click('#terms'); await pause();
   await page.click('button[type=submit]'); await pause();
   await page.click('#out', { modifiers: ['Alt'] }); await pause();
+  await page.click('#itemName'); await page.keyboard.type('Report Q4'); await pause();
+  await page.click('#addItem'); await pause();
+  await page.click('#items li', { modifiers: ['Alt'] }); await pause();
 
   await page.hover('#account-menu > button'); await page.waitForTimeout(900);
   await page.click('text=Settings'); await pause();
@@ -74,18 +77,35 @@ try {
   await mkdir(outDir, { recursive: true });
   await writeFile(path.join(outDir, 'steps.json'), JSON.stringify(steps, null, 2));
   await writeFile(path.join(outDir, 'recorded.spec.ts'), popupCode);
-  await writeFile(
-    path.join(outDir, 'recorded-mouse-path.spec.ts'),
-    generateTest(steps, { testName: 'recorded flow (mouse path)', viewport: rec.viewport, mousePath: true }),
-  );
+  const variants = {
+    'mouse-path': { mousePath: true },
+    'unique-text': { uniqueText: true },
+    static: { dynamic: false },
+  };
+  for (const [name, opts] of Object.entries(variants)) {
+    await writeFile(
+      path.join(outDir, `recorded-${name}.spec.ts`),
+      generateTest(steps, { testName: `recorded flow (${name})`, viewport: rec.viewport, startUrl: rec.startUrl, ...opts }),
+    );
+  }
+  console.log('\n----- unique-text variant (header) -----\n' + (await readFile(path.join(outDir, 'recorded-unique-text.spec.ts'), 'utf8')).split('test(')[0]);
   console.log('\n----- popup output -----\n' + popupCode);
 } finally {
   await context.close();
 }
 
-const code = await new Promise((resolve) =>
-  spawn('npx', ['playwright', 'test', '--reporter=list'], { cwd: here, stdio: 'inherit' }).on('exit', resolve),
-);
+const runTests = (args, env = {}) =>
+  new Promise((resolve) =>
+    spawn('npx', ['playwright', 'test', '--reporter=list', ...args], { cwd: here, stdio: 'inherit', env: { ...process.env, ...env } }).on('exit', resolve),
+  );
+
+const allCode = await runTests([]);
+console.log('\n----- override run: E2E_DATA + BASE_URL -----');
+const overrideCode = await runTests(['generated/recorded.spec.ts'], {
+  E2E_DATA: JSON.stringify({ email: 'override@example.com', itemName: 'Overridden item' }),
+  BASE_URL: base,
+});
 server.close();
-console.log(code === 0 ? '\nGenerated tests PASSED' : '\nGenerated tests FAILED');
-process.exitCode = code;
+const ok = allCode === 0 && overrideCode === 0;
+console.log(ok ? '\nGenerated tests PASSED' : '\nGenerated tests FAILED');
+process.exitCode = ok ? 0 : 1;

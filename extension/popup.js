@@ -2,7 +2,7 @@ import { generateTest } from './codegen.js';
 import { loadVideo, deleteVideo } from './videoStore.js';
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_OPTIONS = { video: true, hover: true, mousePath: false, testName: 'recorded flow' };
+const DEFAULT_OPTIONS = { video: true, hover: true, mousePath: false, dynamic: true, uniqueText: false, testName: 'recorded flow' };
 
 let options = { ...DEFAULT_OPTIONS };
 let state = { rec: { recording: false }, steps: [] };
@@ -25,9 +25,17 @@ function render() {
   const steps = state.steps ?? [];
   $('stepCount').textContent = `${steps.length} step${steps.length === 1 ? '' : 's'}`;
   $('code').textContent = steps.length
-    ? generateTest(steps, { testName: options.testName, viewport: state.rec?.viewport, mousePath: options.mousePath })
+    ? generateTest(steps, {
+        testName: options.testName,
+        viewport: state.rec?.viewport,
+        startUrl: state.rec?.startUrl,
+        mousePath: options.mousePath,
+        dynamic: options.dynamic,
+        uniqueText: options.uniqueText,
+      })
     : '// Press "Start recording", then interact with the page.';
   for (const id of ['copy', 'download', 'clear']) $(id).disabled = !steps.length;
+  $('optUnique').disabled = !options.dynamic;
 }
 
 async function refreshVideoButton() {
@@ -42,6 +50,8 @@ async function saveOptions() {
     video: $('optVideo').checked,
     hover: $('optHover').checked,
     mousePath: $('optMousePath').checked,
+    dynamic: $('optDynamic').checked,
+    uniqueText: $('optUnique').checked,
   };
   await chrome.storage.local.set({ options });
   render();
@@ -91,8 +101,10 @@ async function init() {
   $('optVideo').checked = options.video;
   $('optHover').checked = options.hover;
   $('optMousePath').checked = options.mousePath;
+  $('optDynamic').checked = options.dynamic;
+  $('optUnique').checked = options.uniqueText;
 
-  for (const id of ['testName', 'optVideo', 'optHover', 'optMousePath']) $(id).addEventListener('change', saveOptions);
+  for (const id of ['testName', 'optVideo', 'optHover', 'optMousePath', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
   $('copy').addEventListener('click', async () => {

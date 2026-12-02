@@ -302,6 +302,11 @@
     return !!label?.control && isCheckable(label.control);
   }
 
+  const fieldInfo = (el) => ({
+    type: el.isContentEditable ? 'contenteditable' : (el.getAttribute('type') || el.tagName).toLowerCase(),
+    label: labelText(el) || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || '',
+  });
+
   const modifiersOf = (e) => ['Control', 'Meta', 'Shift'].filter((m) => e.getModifierState(m));
 
 
@@ -524,6 +529,7 @@
         locator: locatorFor(el),
         value: sensitive ? '' : el.isContentEditable ? el.innerText : el.value,
         sensitive,
+        field: fieldInfo(el),
       });
     },
 
@@ -533,7 +539,7 @@
         send({ action: el.checked || el.type === 'radio' ? 'check' : 'uncheck', locator: locatorFor(el) });
       } else if (el.tagName === 'SELECT') {
         const values = [...el.selectedOptions].map((o) => o.value);
-        send({ action: 'select', locator: locatorFor(el), value: el.multiple ? values : values[0] });
+        send({ action: 'select', locator: locatorFor(el), value: el.multiple ? values : values[0], field: fieldInfo(el) });
       } else if (el.tagName === 'INPUT' && el.type === 'file') {
         send({ action: 'upload', locator: locatorFor(el), value: [...el.files].map((f) => f.name) });
       }
