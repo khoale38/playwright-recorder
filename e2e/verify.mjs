@@ -78,6 +78,12 @@ try {
   await page.hover('#out'); await pause();
   await shortcut('visible'); await pause();
 
+  await page.locator('x-page .note').click(); await page.keyboard.type('LGTM'); await pause();
+  await page.locator('x-page x-button').click(); await pause();
+  await page.locator('x-page .status').click({ modifiers: ['Alt'] }); await pause();
+  await page.locator('x-page x-heading').click({ modifiers: ['Alt'] }); await pause();
+  await page.mouse.click(990, 990); await pause();
+
   await page.hover('#account-menu > button'); await page.waitForTimeout(900);
   await page.click('text=Settings'); await pause();
 
@@ -87,7 +93,7 @@ try {
 
   await page.click('text=Go to page 2');
   await page.waitForLoadState('load'); await page.waitForTimeout(500);
-  await page.click('input[placeholder="Search docs"]'); await page.keyboard.type('locators'); await pause();
+  await page.click('input[placeholder="Search docs"]', { clickCount: 3 }); await page.keyboard.type('locators'); await pause();
   await page.click('h1', { modifiers: ['Alt'] }); await pause();
 
   console.log('stop:', await send({ type: 'stop' }));
@@ -113,6 +119,15 @@ try {
   }
   console.log('\n----- unique-text variant (header) -----\n' + (await readFile(path.join(outDir, 'recorded-unique-text.spec.ts'), 'utf8')).split('test(')[0]);
   console.log('\n----- popup output -----\n' + popupCode);
+  const expectations = {
+    'shadow button by role': popupCode.includes("getByRole('button', { name: 'Approve' })"),
+    'shadow textbox by role': popupCode.includes("getByRole('textbox', { name: 'Note' })"),
+    'shadow heading text': popupCode.includes('Shadow jobs'),
+    'no dblclick from triple-click': !popupCode.includes('dblclick'),
+    'no blank-space click': !/locator\('(html|body)/.test(popupCode),
+  };
+  console.log(expectations);
+  if (Object.values(expectations).includes(false)) throw new Error('Recorder expectations failed');
 
   await page.bringToFront();
   await page.keyboard.press('Alt+Shift+KeyR'); await page.waitForTimeout(800);

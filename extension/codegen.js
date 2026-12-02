@@ -9,10 +9,13 @@ export function appendStep(steps, step) {
   const last = out.at(-1);
 
   switch (step.action) {
-    case 'fill':
+    case 'fill': {
       if (last?.action === 'fill' && sameTarget(last, step)) out.pop();
-      else if (last?.action === 'click' && sameTarget(last, step) && !last.modifiers?.length && !last.button) out.pop();
+      const isPlainClick = (s) =>
+        (s?.action === 'click' || s?.action === 'dblclick') && sameTarget(s, step) && !s.modifiers?.length && !s.button;
+      while (isPlainClick(out.at(-1))) out.pop();
       break;
+    }
     case 'dblclick':
       for (let i = 0; i < 2 && out.at(-1)?.action === 'click' && sameTarget(out.at(-1), step); i++) out.pop();
       break;
@@ -69,15 +72,21 @@ export function extractData(steps, { uniqueText = false } = {}) {
   return entries;
 }
 
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wholeValue = (value) => new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(value)}(?![A-Za-z0-9])`);
+
 const templateText = (s) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
 
 function dynamicLiteral(raw, entries) {
   let parts = [{ text: raw }];
   for (const e of entries) {
     if (e.value.length < MIN_SUBSTITUTION_LENGTH) continue;
+    const re = wholeValue(e.value);
     parts = parts.flatMap((p) => {
-      if (p.ref || !p.text.includes(e.value)) return [p];
-      return p.text.split(e.value).flatMap((text, i, arr) => (i < arr.length - 1 ? [{ text }, { ref: e.key }] : [{ text }]));
+      if (p.ref || !re.test(p.text)) return [p];
+      return p.text
+        .split(new RegExp(re.source, 'g'))
+        .flatMap((text, i, arr) => (i < arr.length - 1 ? [{ text }, { ref: e.key }] : [{ text }]));
     });
   }
   parts = parts.filter((p) => p.ref || p.text);

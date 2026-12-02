@@ -81,10 +81,11 @@
 
   function isHidden(el) {
     if (el.closest('[aria-hidden="true"]')) return true;
+    const style = getComputedStyle(el);
+    if (style.display === 'contents') return false;
     if (typeof el.checkVisibility === 'function') {
       return !el.checkVisibility({ visibilityProperty: true });
     }
-    const style = getComputedStyle(el);
     return style.display === 'none' || style.visibility === 'hidden';
   }
 
@@ -120,11 +121,34 @@
 
   const roleOf = (el) => (el.getAttribute('role') || '').trim().split(/\s+/)[0] || implicitRole(el);
 
+  const parentDeep = (el) => el.parentElement ?? el.getRootNode()?.host ?? null;
+
+  function flatChildren(node) {
+    if (node.tagName === 'SLOT') {
+      const assigned = node.assignedNodes({ flatten: true });
+      return assigned.length ? assigned : node.childNodes;
+    }
+    return node.childNodes;
+  }
+
+  function flatText(node) {
+    let out = '';
+    for (const n of flatChildren(node)) {
+      if (n.nodeType === Node.TEXT_NODE) out += n.data;
+      else if (n.nodeType === Node.ELEMENT_NODE && !['SCRIPT', 'STYLE', 'TEMPLATE'].includes(n.tagName)) out += flatText(n);
+    }
+    return out;
+  }
+
   function textFromContent(el) {
     let out = '';
-    for (const node of el.childNodes) {
+    for (const node of flatChildren(el)) {
       if (node.nodeType === Node.TEXT_NODE) out += node.data;
       else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === 'SLOT') {
+          out += ' ' + textFromContent(node) + ' ';
+          continue;
+        }
         if (['SCRIPT', 'STYLE', 'TEMPLATE'].includes(node.tagName) || isHidden(node)) continue;
         if (node.hasAttribute('aria-label')) out += ' ' + node.getAttribute('aria-label') + ' ';
         else if (node.tagName === 'IMG') out += ' ' + (node.getAttribute('alt') || '') + ' ';
@@ -188,7 +212,26 @@
     return cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : 50);
   }
 
-  const all = (root) => root.querySelectorAll('*');
+  let deepCache = null;
+
+  function deepAll(root) {
+    const hit = deepCache?.get(root);
+    if (hit) return hit;
+    const out = [];
+    const visit = (r) => {
+      for (const el of r.querySelectorAll('*')) {
+        out.push(el);
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    };
+    if (root.shadowRoot) visit(root.shadowRoot);
+    visit(root);
+    deepCache?.set(root, out);
+    return out;
+  }
+
+  const deepQuery = (root, sel) => deepAll(root).filter((e) => e.matches(sel));
+  const all = deepAll;
 
   function matchByRole(root, role, name, exact) {
     const out = [];
@@ -201,7 +244,7 @@
 
   function matchByLabel(root, text) {
     const t = text.toLowerCase();
-    return [...root.querySelectorAll('input,select,textarea,[aria-label],[aria-labelledby]')].filter((e) =>
+    return deepQuery(root, 'input,select,textarea,[aria-label],[aria-labelledby]').filter((e) =>
       labelText(e).toLowerCase().includes(t),
     );
   }
@@ -209,13 +252,12 @@
   function matchByText(root, text) {
     return [...all(root)].filter((e) => {
       if (['SCRIPT', 'STYLE', 'HEAD', 'TITLE'].includes(e.tagName)) return false;
-      if (norm(e.textContent) !== text) return false;
-      return ![...e.children].some((c) => norm(c.textContent) === text);
+      if (norm(flatText(e)) !== text) return false;
+      return ![...e.children].some((c) => norm(flatText(c)) === text);
     });
   }
 
-  const matchByAttr = (root, attr, value) =>
-    [...root.querySelectorAll(`[${attr}="${cssAttr(value)}"]`)];
+  const matchByAttr = (root, attr, value) => deepQuery(root, `[${attr}="${cssAttr(value)}"]`);
 
   function candidates(el) {
     const out = [];
@@ -245,20 +287,21 @@
     const title = el.getAttribute('title');
     if (title) out.push({ code: `getByTitle(${q(title)})`, match: (root) => matchByAttr(root, 'title', title) });
 
-    const text = norm(el.textContent);
-    const wrapsControls = el.querySelector('button, a[href], input, select, textarea, [role=button], [role=link]');
+    const text = norm(flatText(el));
+    const controls = 'button, a[href], input, select, textarea, [role=button], [role=link]';
+    const wrapsControls = el.querySelector(controls) || el.shadowRoot?.querySelector(controls);
     if (text && text.length <= 80 && !wrapsControls && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
       out.push({ code: `getByText(${q(text)}, { exact: true })`, match: (root) => matchByText(root, text) });
     }
 
     if (el.id && isStableId(el.id)) {
       const sel = `#${CSS.escape(el.id)}`;
-      out.push({ code: `locator(${q(sel)})`, match: (root) => [...root.querySelectorAll(sel)] });
+      out.push({ code: `locator(${q(sel)})`, match: (root) => deepQuery(root, sel) });
     }
     const nameAttr = el.getAttribute('name');
     if (nameAttr && /^(INPUT|SELECT|TEXTAREA|BUTTON|IFRAME|FRAME)$/.test(el.tagName)) {
       const sel = `${el.tagName.toLowerCase()}[name="${cssAttr(nameAttr)}"]`;
-      out.push({ code: `locator(${q(sel)})`, match: (root) => [...root.querySelectorAll(sel)] });
+      out.push({ code: `locator(${q(sel)})`, match: (root) => deepQuery(root, sel) });
     }
     return out;
   }
@@ -272,7 +315,7 @@
   }
 
   function scopeFor(el) {
-    for (let cur = el.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
+    for (let cur = parentDeep(el); cur && cur !== document.body; cur = parentDeep(cur)) {
       const tid = testIdOf(cur);
       const hasId = cur.id && isStableId(cur.id);
       if (!tid && !hasId) continue;
@@ -303,14 +346,14 @@
         if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
       }
       parts.unshift(part);
-      if (document.querySelectorAll(parts.join(' > ')).length === 1) break;
+      if (deepQuery(document, parts.join(' > ')).length === 1) break;
     }
     return parts.join(' > ');
   }
 
   function nearTestIdScope(el) {
-    let cur = el.parentElement;
-    for (let depth = 0; cur && cur !== document.body && depth < 3; depth++, cur = cur.parentElement) {
+    let cur = parentDeep(el);
+    for (let depth = 0; cur && cur !== document.body && depth < 3; depth++, cur = parentDeep(cur)) {
       if (!testIdOf(cur)) continue;
       const scopeCode = uniqueIn(document, cur);
       const inner = scopeCode && uniqueIn(cur, el);
@@ -320,6 +363,15 @@
   }
 
   function locatorFor(el) {
+    deepCache = new Map();
+    try {
+      return computeLocator(el);
+    } finally {
+      deepCache = null;
+    }
+  }
+
+  function computeLocator(el) {
     if (testIdOf(el)) {
       const own = uniqueIn(document, el);
       if (own) return own;
@@ -341,14 +393,47 @@
     return `locator(${q(cssPath(el))})`;
   }
 
-  function actionTarget(node) {
-    let el = node instanceof Element ? node : node?.parentElement;
-    if (!el) return document.body;
-    if (el.tagName === 'OPTION') el = el.closest('select') ?? el;
-    return el.closest(interactiveSelector) ?? el;
+  const SHADOW_CONTROLS = [
+    'button', 'a[href]', 'input', 'select', 'textarea', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=tab]', '[role=menuitem]',
+    '[role=option]', '[role=switch]', '[role=combobox]', '[role=textbox]', '[role=searchbox]', '[role=heading]',
+  ].join(',');
+
+  function innerControl(host) {
+    if (!host.shadowRoot || !host.tagName.includes('-')) return null;
+    const found = host.shadowRoot.querySelectorAll(SHADOW_CONTROLS);
+    return found.length === 1 ? found[0] : null;
   }
 
-  const deepTarget = (e) => e.composedPath?.()[0] ?? e.target;
+  function normalizeTarget(node) {
+    let el = node instanceof Element ? node : node?.parentElement;
+    while (el?.tagName === 'SLOT') el = parentDeep(el);
+    return el;
+  }
+
+  function actionTarget(node) {
+    const el = normalizeTarget(node);
+    if (!el) return document.body;
+    if (el.tagName === 'OPTION') return el.closest('select') ?? el;
+    let depth = 0;
+    let leftShadow = false;
+    for (let cur = el; cur && cur !== document.body && cur !== document.documentElement; depth++) {
+      if (cur.matches(interactiveSelector)) return cur;
+      const inner = depth <= 2 && !leftShadow ? innerControl(cur) : null;
+      if (inner) return inner;
+      leftShadow = !cur.parentElement;
+      cur = parentDeep(cur);
+    }
+    return el;
+  }
+
+  const deepTarget = (e) => normalizeTarget(e.composedPath?.()[0] ?? e.target);
+
+  function isBlankClick(el, locator) {
+    if (el.matches(interactiveSelector)) return false;
+    const ownText = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
+    return !ownText && /^locator\('(?![#\[])/.test(locator);
+  }
 
   const isTextEntry = (el) =>
     (el.tagName === 'INPUT' && TEXT_INPUT_TYPES.has((el.type || '').toLowerCase())) ||
@@ -424,9 +509,10 @@
           border:3px solid #1a73e8;animation:r .5s ease-out forwards}
         .ripple.assert{border-color:#188038}
         @keyframes r{to{transform:scale(4);opacity:0}}
-        .badge{position:fixed;top:8px;right:8px;font:600 12px/1 system-ui,sans-serif;color:#fff;
+        .badge{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);font:600 12px/1 system-ui,sans-serif;color:#fff;
           background:rgba(217,48,37,.92);padding:6px 10px;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
         .badge span{font-weight:400;opacity:.85;margin-left:6px}
+        .badge.compact span{display:none}
         .pending{position:fixed;outline:2px dashed #e37400;outline-offset:2px;border-radius:2px}
         .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
         @keyframes f{to{opacity:0}}
@@ -435,6 +521,8 @@
       <div class="cursor"></div>`;
     (document.documentElement || document).appendChild(host);
     overlay = { host, root, cursor: root.querySelector('.cursor'), hint: root.querySelector('.hint') };
+    const badge = root.querySelector('.badge');
+    if (badge) setTimeout(() => badge.classList.add('compact'), 6000);
   }
 
   function unmountOverlay() {
@@ -472,6 +560,7 @@
     if (!keys['assert-visible'] && !keys['assert-hidden']) parts.push('bind visible/hidden keys in chrome://extensions/shortcuts');
     if (pendingHidden.size) parts.push(`waiting for ${pendingHidden.size} to hide`);
     overlay.hint.textContent = parts.join(' · ');
+    if (pendingHidden.size) overlay.hint.parentElement.classList.remove('compact');
   }
 
   function elementUnderPointer() {
@@ -541,17 +630,19 @@
     hiddenWatch = null;
   }
 
-  function recordAssertion(el) {
+  function recordAssertion(node) {
+    const el = normalizeTarget(node);
     const target = isTextEntry(actionTarget(el)) || isCheckable(actionTarget(el)) || actionTarget(el).tagName === 'SELECT'
       ? actionTarget(el)
-      : el;
+      : innerControl(el) ?? el;
     const locator = locatorFor(target);
     if (isCheckable(target)) send({ action: 'assertChecked', locator, value: target.checked });
     else if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
       send({ action: 'assertValue', locator, value: target.value, sensitive: target.type === 'password' });
     } else {
-      const text = norm(target.textContent);
-      if (text && text.length <= 120) send({ action: 'assertText', locator, value: text });
+      const text = norm(flatText(target));
+      const slotted = text !== norm(target.textContent);
+      if (text && text.length <= 120 && !slotted) send({ action: 'assertText', locator, value: text });
       else send({ action: 'assertVisible', locator });
     }
     flash(target);
@@ -635,12 +726,10 @@
       if (e.detail === 0) return;
       clearTimeout(hoverTimer);
       hoverEl = target;
+      const locator = locatorFor(target);
+      if (isBlankClick(target, locator)) return;
       ripple(e.clientX, e.clientY);
-      send({
-        action: 'click',
-        locator: locatorFor(target),
-        modifiers: modifiersOf(e),
-      });
+      send({ action: 'click', locator, modifiers: modifiersOf(e) });
     },
 
     dblclick(e) {

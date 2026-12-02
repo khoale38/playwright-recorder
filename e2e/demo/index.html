@@ -73,11 +73,40 @@
 
     <a href="page2.html">Go to page 2</a>
 
+    <x-page><span slot="title">Shadow jobs</span></x-page>
+
     <script>
       document.getElementById('addItem').addEventListener('click', () => {
         const li = document.createElement('li');
         li.textContent = document.getElementById('itemName').value;
         document.getElementById('items').appendChild(li);
+      });
+
+      customElements.define('x-heading', class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: 'open' }).innerHTML = '<h2><slot></slot></h2>';
+        }
+      });
+      customElements.define('x-button', class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: 'open' }).innerHTML = '<button type="button"><slot></slot></button>';
+        }
+      });
+      customElements.define('x-page', class extends HTMLElement {
+        constructor() {
+          super();
+          const root = this.attachShadow({ mode: 'open' });
+          root.innerHTML = `
+            <header><div><x-heading><slot name="title"></slot></x-heading></div></header>
+            <label>Note <input class="note" /></label>
+            <x-button>Approve</x-button>
+            <p class="status"></p>`;
+          root.querySelector('x-button').addEventListener('click', () => {
+            root.querySelector('.status').textContent = 'Approved: ' + root.querySelector('.note').value;
+          });
+        }
       });
 
       document.getElementById('payFrame').src = `${location.protocol}//localhost:${location.port}/frame.html`;
