@@ -31,9 +31,43 @@
   const norm = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
   const cssAttr = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
+  const isTop = window.top === window;
+  const FRAME_MSG = '__pwRecorderFrame';
+  const UNKNOWN_FRAME = ["locator('iframe').first()"];
+  let framePathPromise = null;
+
+  function requestFramePath() {
+    return new Promise((resolve) => {
+      const id = Math.random().toString(36).slice(2);
+      const done = (path) => {
+        removeEventListener('message', onReply);
+        clearTimeout(timer);
+        resolve(path);
+      };
+      const onReply = (e) => {
+        if (e.source === window.parent && e.data?.[FRAME_MSG] === 'path' && e.data.id === id) done(e.data.path);
+      };
+      const timer = setTimeout(() => done(UNKNOWN_FRAME), 2000);
+      addEventListener('message', onReply);
+      window.parent.postMessage({ [FRAME_MSG]: 'whoami', id }, '*');
+    });
+  }
+
+  const framePath = () => (framePathPromise ??= isTop ? Promise.resolve([]) : requestFramePath());
+
+  addEventListener('message', async (e) => {
+    if (e.data?.[FRAME_MSG] !== 'whoami' || !e.source) return;
+    const iframe = [...document.querySelectorAll('iframe, frame')].find((f) => f.contentWindow === e.source);
+    if (!iframe) return;
+    const path = [...(await framePath()), locatorFor(iframe)];
+    e.source.postMessage({ [FRAME_MSG]: 'path', id: e.data.id, path }, '*');
+  });
+
   function send(step) {
     lastHoverLocator = step.action === 'hover' ? step.locator : null;
-    chrome.runtime.sendMessage({ type: 'step', step }).catch(() => {});
+    framePath()
+      .then((frame) => chrome.runtime.sendMessage({ type: 'step', step: frame.length ? { ...step, frame } : step }))
+      .catch(() => {});
   }
 
 
@@ -214,7 +248,7 @@
       out.push({ code: `locator(${q(sel)})`, match: (root) => [...root.querySelectorAll(sel)] });
     }
     const nameAttr = el.getAttribute('name');
-    if (nameAttr && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) {
+    if (nameAttr && /^(INPUT|SELECT|TEXTAREA|BUTTON|IFRAME|FRAME)$/.test(el.tagName)) {
       const sel = `${el.tagName.toLowerCase()}[name="${cssAttr(nameAttr)}"]`;
       out.push({ code: `locator(${q(sel)})`, match: (root) => [...root.querySelectorAll(sel)] });
     }
@@ -312,6 +346,7 @@
 
 
   let pointer = null;
+  let pointerActive = false;
   const pendingHidden = new Map();
   let hiddenWatch = null;
 
@@ -336,7 +371,7 @@
     clearTimeout(hoverTimer);
     const before = mutationCount;
     hoverTimer = setTimeout(() => {
-      if (!recording || mutationCount === before || el === document.body || el === document.documentElement) return;
+      if (!recording || mutationCount === before || el === document.body || el === document.documentElement || isGone(el)) return;
       const r = el.getBoundingClientRect();
       if (r.width * r.height > innerWidth * innerHeight * 0.4) return;
       const locator = locatorFor(el);
@@ -371,7 +406,7 @@
         .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
         @keyframes f{to{opacity:0}}
       </style>
-      <div class="badge">● REC<span class="hint"></span></div>
+      ${isTop ? '<div class="badge">● REC<span class="hint"></span></div>' : ''}
       <div class="cursor"></div>`;
     (document.documentElement || document).appendChild(host);
     overlay = { host, root, cursor: root.querySelector('.cursor'), hint: root.querySelector('.hint') };
@@ -404,13 +439,12 @@
 
 
   function updateBadge() {
-    if (!overlay) return;
+    if (!overlay?.hint) return;
     const keys = options.shortcuts ?? {};
-    const parts = [
-      'Alt+click: text',
-      `${keys['assert-visible'] || 'unbound'}: visible`,
-      `${keys['assert-hidden'] || 'unbound'}: hidden`,
-    ];
+    const parts = ['Alt+click: text'];
+    if (keys['assert-visible']) parts.push(`${keys['assert-visible']}: visible`);
+    if (keys['assert-hidden']) parts.push(`${keys['assert-hidden']}: hidden`);
+    if (!keys['assert-visible'] && !keys['assert-hidden']) parts.push('bind visible/hidden keys in chrome://extensions/shortcuts');
     if (pendingHidden.size) parts.push(`waiting for ${pendingHidden.size} to hide`);
     overlay.hint.textContent = parts.join(' · ');
   }
@@ -418,7 +452,8 @@
   function elementUnderPointer() {
     if (!pointer) return null;
     const el = document.elementFromPoint(pointer.x, pointer.y);
-    return el && el !== document.documentElement && el !== document.body ? el : null;
+    if (!el || el === document.documentElement || el === document.body) return null;
+    return /^(IFRAME|FRAME)$/.test(el.tagName) ? null : el;
   }
 
   function isGone(el) {
@@ -509,7 +544,17 @@
         overlay.cursor.style.top = `${e.clientY}px`;
       }
       pointer = { x: e.clientX, y: e.clientY };
+      if (!pointerActive) {
+        pointerActive = true;
+        chrome.runtime.sendMessage({ type: 'pointer-frame' }).catch(() => {});
+      }
       trackHover(e);
+    },
+
+    mouseout(e) {
+      if (e.relatedTarget && !/^(IFRAME|FRAME)$/.test(e.relatedTarget.tagName)) return;
+      pointer = null;
+      if (overlay) overlay.cursor.style.left = '-50px';
     },
 
     pointerdown(e) {
@@ -563,6 +608,8 @@
       const target = actionTarget(deepTarget(e));
       if (isCheckable(target) || labelsCheckable(target) || target.tagName === 'SELECT') return;
       if (e.detail === 0) return;
+      clearTimeout(hoverTimer);
+      hoverEl = target;
       ripple(e.clientX, e.clientY);
       send({
         action: 'click',
@@ -634,7 +681,9 @@
   function setRecording(on, opts) {
     recording = on;
     options = opts ?? options;
+    framePathPromise = null;
     pointer = null;
+    pointerActive = false;
     clearPendingHidden();
     down = null;
     lastHoverLocator = null;
@@ -646,7 +695,11 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'ping') sendResponse({ ok: true });
-    else if (msg.type === 'assert') {
+    else if (msg.type === 'pointer-left') {
+      pointerActive = false;
+      pointer = null;
+      sendResponse({ ok: true });
+    } else if (msg.type === 'assert') {
       if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
       sendResponse({ ok: true });
     } else if (msg.type === 'get-viewport') sendResponse({ viewport: { width: innerWidth, height: innerHeight } });

@@ -14,11 +14,11 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
 2. Click the extension → **Start recording**. A red `● REC` badge and a cursor highlight appear on the page.
 3. Interact normally. To add assertions, point at an element and:
    - **Alt+click**: assert its text or value, instead of clicking it.
-   - **Alt+Shift+V**: assert it's visible (`toBeVisible()`).
-   - **Alt+Shift+H**: assert it disappears (`toBeHidden()`). The element gets a dashed orange outline, and the step is recorded at the moment it hides, so it lands after the click that hid it. Press again on the same element to cancel.
+   - **Your "visible" shortcut**: assert it's visible (`toBeVisible()`).
+   - **Your "hidden" shortcut**: assert it disappears (`toBeHidden()`). The element gets a dashed orange outline, and the step is recorded at the moment it hides, so it lands after the click that hid it. Press again on the same element to cancel.
 4. Open the popup → **Stop**. Copy or download the `.spec.ts`, and download the `.webm` video.
 
-`Alt+Shift+R` toggles recording without video. You can rebind all shortcuts at `chrome://extensions/shortcuts`; the popup has a link.
+The visible/hidden shortcuts have **no default keys**. Bind your own at `chrome://extensions/shortcuts` (the popup links there, and the REC badge shows your current keys). `Alt+Shift+R` toggles recording without video and can be rebound there too.
 
 ## What gets recorded
 
@@ -34,7 +34,7 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
 | Mouse dwell that changes the DOM (menus, tooltips) | `locator.hover()` |
 | Drag and drop (HTML5 or mouse-based) | `source.dragTo(target)` |
 | Alt+click | `toHaveText`, `toHaveValue`, `toBeChecked`, `toBeVisible` |
-| Alt+Shift+V / Alt+Shift+H on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
+| Visible / hidden shortcut on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
 
 ### Dynamic tests
@@ -68,6 +68,16 @@ test('recorded flow', async ({ page }) => {
 ```bash
 BASE_URL=https://other-tenant.example.com E2E_DATA='{"itemName":"Smoke job"}' npx playwright test
 ```
+
+### Iframes
+
+The recorder runs in every frame, cross-origin ones included. When recording starts, each frame asks its parent window which `<iframe>` element holds it, and the parent answers with a locator for that element. Nested frames chain the answers. Steps inside a frame come out as:
+
+```ts
+await page.getByTitle('Payment form').contentFrame().getByRole('button', { name: 'Pay' }).click();
+```
+
+Give your iframes a `title`, `name`, `id` or `data-testid` so the frame locator is stable. Shortcuts go to whichever frame the cursor is in.
 
 ### Pointer handling
 
@@ -131,7 +141,6 @@ cd e2e && npm install && npx playwright install chromium && npm run verify
 ## Limitations
 
 - Chrome/Chromium only (MV3 + `tabCapture` + offscreen documents).
-- Records the top frame only. Iframes and closed shadow roots aren't covered.
 - Role/name detection approximates Playwright's engine. If a generated locator is off, edit it or add `data-testid`.
 - Hover detection is heuristic. Turn it off in the popup if a page animates constantly.
 - File uploads emit a `setInputFiles` with the original file names. Point those at real fixtures.

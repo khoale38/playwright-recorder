@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Payment</title></head>
+  <body style="font: 14px system-ui, sans-serif; margin: 12px">
+    <label>Card name <input id="card" /></label>
+    <button type="button" id="pay">Pay</button>
+    <p id="paid"></p>
+    <script>
+      document.getElementById('pay').addEventListener('click', () => {
+        document.getElementById('paid').textContent = 'Paid by ' + document.getElementById('card').value;
+      });
+    </script>
+  </body>
+</html>

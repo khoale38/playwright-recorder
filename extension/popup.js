@@ -132,7 +132,7 @@ async function init() {
 
   const keyIds = { 'assert-visible': 'keyVisible', 'assert-hidden': 'keyHidden', 'toggle-recording': 'keyToggle' };
   for (const c of await chrome.commands.getAll()) {
-    if (keyIds[c.name]) $(keyIds[c.name]).textContent = c.shortcut || '(unbound)';
+    if (keyIds[c.name]) $(keyIds[c.name]).textContent = c.shortcut || '(not set)';
   }
   $('shortcuts').addEventListener('click', (e) => {
     e.preventDefault();

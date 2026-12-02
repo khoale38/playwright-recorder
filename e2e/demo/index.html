@@ -42,6 +42,10 @@
     </section>
 
     <section>
+      <iframe id="payFrame" title="Payment form" style="width: 420px; height: 120px; border: 1px solid #ccc"></iframe>
+    </section>
+
+    <section>
       <div class="menu" id="account-menu">
         <button type="button">Account</button>
         <ul><li><a href="#settings" onclick="out2.textContent = 'Settings opened'">Settings</a></li></ul>
@@ -71,6 +75,8 @@
         li.textContent = document.getElementById('itemName').value;
         document.getElementById('items').appendChild(li);
       });
+
+      document.getElementById('payFrame').src = `${location.protocol}//localhost:${location.port}/frame.html`;
 
       const banner = document.getElementById('banner');
       document.getElementById('showBanner').addEventListener('click', () => (banner.hidden = false));

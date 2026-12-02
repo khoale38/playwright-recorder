@@ -1,7 +1,8 @@
 export const q = (s) =>
   "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r') + "'";
 
-const sameTarget = (a, b) => a && b && a.locator && a.locator === b.locator;
+const sameTarget = (a, b) =>
+  a && b && a.locator && a.locator === b.locator && (a.frame ?? []).join() === (b.frame ?? []).join();
 
 export function appendStep(steps, step) {
   const out = [...steps];
@@ -104,7 +105,11 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
   return {
     data,
     origin,
-    loc: (code, i) => (code ? `page.${dynamicLocator(code, known(i))}` : null),
+    loc: (code, i, frame = []) => {
+      if (!code) return null;
+      const frames = frame.map((f) => `${dynamicLocator(f, known(i))}.contentFrame().`).join('');
+      return `page.${frames}${dynamicLocator(code, known(i))}`;
+    },
     text: (raw, i) => (dynamic ? dynamicLiteral(raw, known(i)) : q(raw)),
     input: (step, i) => (byIndex.has(i) ? `data.${byIndex.get(i).key}` : q(step.value)),
     url: (url) => (origin && url.startsWith(origin) ? q(url.slice(origin.length) || '/') : q(url)),
@@ -121,7 +126,7 @@ function clickOptions(step) {
 const SECRET = "process.env.E2E_PASSWORD ?? ''";
 
 function stepLines(step, i, ctx) {
-  const loc = ctx.loc(step.locator, i);
+  const loc = ctx.loc(step.locator, i, step.frame);
 
   switch (step.action) {
     case 'goto':
@@ -149,7 +154,7 @@ function stepLines(step, i, ctx) {
     case 'upload':
       return [`await ${loc}.setInputFiles([${step.value.map(q).join(', ')}]); // TODO: point these at real fixture files`];
     case 'drag':
-      return [`await ${loc}.dragTo(${ctx.loc(step.target, i)});`];
+      return [`await ${loc}.dragTo(${ctx.loc(step.target, i, step.frame)});`];
     case 'assertText':
       if (step.locator.startsWith('getByText(')) return [`await expect(${loc}).toBeVisible();`];
       return [`await expect(${loc}).toHaveText(${ctx.text(step.value, i)});`];

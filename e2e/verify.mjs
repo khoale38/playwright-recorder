@@ -19,7 +19,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 });
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
+await new Promise((r) => server.listen(0, r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 const context = await chromium.launchPersistentContext('', {
@@ -56,12 +56,25 @@ try {
   await page.click('#addItem'); await pause();
   await page.click('#items li', { modifiers: ['Alt'] }); await pause();
 
-  const shortcut = (kind) => ctl.evaluate(([t, k]) => chrome.tabs.sendMessage(t, { type: 'assert', kind: k }), [tabId, kind]);
+  const shortcut = (kind) =>
+    ctl.evaluate(async ([t, k]) => {
+      const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
+      return chrome.tabs.sendMessage(t, { type: 'assert', kind: k }, { frameId: pointerFrameId });
+    }, [tabId, kind]);
   await page.click('#showBanner'); await pause();
   await page.hover('#banner', { position: { x: 3, y: 3 } }); await pause();
   await shortcut('visible'); await pause();
   await shortcut('hidden'); await pause();
   await page.click('#closeBanner'); await page.waitForTimeout(400);
+
+  const payFrame = page.frameLocator('#payFrame');
+  await payFrame.locator('#card').click(); await page.keyboard.type('Ada Lovelace'); await pause();
+  await payFrame.locator('#pay').click(); await pause();
+  await payFrame.locator('#paid').click({ modifiers: ['Alt'] }); await pause();
+  await payFrame.locator('#paid').hover(); await pause();
+  await shortcut('visible'); await pause();
+  await page.hover('#out'); await pause();
+  await shortcut('visible'); await pause();
 
   await page.hover('#account-menu > button'); await page.waitForTimeout(900);
   await page.click('text=Settings'); await pause();

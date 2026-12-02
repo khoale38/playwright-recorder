@@ -31,7 +31,9 @@
       "js": [
         "content.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
     }
   ],
   "commands": {
@@ -42,15 +44,9 @@
       "description": "Start / stop recording (without video)"
     },
     "assert-visible": {
-      "suggested_key": {
-        "default": "Alt+Shift+V"
-      },
       "description": "Assert the element under the cursor is visible"
     },
     "assert-hidden": {
-      "suggested_key": {
-        "default": "Alt+Shift+H"
-      },
       "description": "Assert the element under the cursor disappears (recorded when it hides)"
     }
   }

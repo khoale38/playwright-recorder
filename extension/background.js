@@ -26,7 +26,7 @@ async function getOptions() {
 
 async function ensureContentScript(tabId) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: 'ping' });
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] });
   } catch {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
   }
@@ -58,11 +58,12 @@ async function startRecording({ tabId, streamId }) {
 
   await ensureContentScript(tabId);
   const options = await getOptions();
-  const { viewport } = await chrome.tabs.sendMessage(tabId, { type: 'get-viewport' });
+  const { viewport } = await chrome.tabs.sendMessage(tabId, { type: 'get-viewport' }, { frameId: 0 });
 
   await chrome.storage.session.set({
     rec: { recording: true, tabId, startUrl: tab.url, viewport, startedAt: Date.now(), video: !!streamId },
     steps: [{ action: 'goto', url: tab.url, t: Date.now() }],
+    pointerFrameId: 0,
   });
 
   if (streamId) {
@@ -112,8 +113,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: true };
       case 'hello': {
         const rec = await getRec();
-        const recording = rec.recording && sender.tab?.id === rec.tabId && sender.frameId === 0;
+        const recording = rec.recording && sender.tab?.id === rec.tabId;
         return { recording, options: recording ? await getOptions() : null };
+      }
+      case 'pointer-frame': {
+        const rec = await getRec();
+        if (!rec.recording || sender.tab?.id !== rec.tabId) return { ok: false };
+        const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
+        if (pointerFrameId !== sender.frameId) {
+          chrome.tabs.sendMessage(rec.tabId, { type: 'pointer-left' }, { frameId: pointerFrameId }).catch(() => {});
+          await chrome.storage.session.set({ pointerFrameId: sender.frameId });
+        }
+        return { ok: true };
       }
       case 'step': {
         const rec = await getRec();
@@ -159,7 +170,8 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command === 'assert-visible' || command === 'assert-hidden') {
     if (!rec.recording) return;
     const kind = command === 'assert-hidden' ? 'hidden' : 'visible';
-    chrome.tabs.sendMessage(rec.tabId, { type: 'assert', kind }).catch(() => {});
+    const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
+    chrome.tabs.sendMessage(rec.tabId, { type: 'assert', kind }, { frameId: pointerFrameId }).catch(() => {});
     return;
   }
   if (command !== 'toggle-recording') return;
