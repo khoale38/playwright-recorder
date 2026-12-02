@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Recorder demo</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; margin: 24px; }
+      section { margin-bottom: 24px; }
+      .menu { position: relative; display: inline-block; }
+      .menu ul { display: none; position: absolute; margin: 0; padding: 6px; list-style: none; background: #fff; border: 1px solid #ccc; }
+      .menu.open ul { display: block; }
+      .card { display: inline-block; padding: 8px 12px; border: 1px solid #888; cursor: grab; }
+      .zone { margin-top: 8px; width: 240px; height: 60px; border: 2px dashed #888; }
+      li[data-testid] { margin: 4px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Recorder demo</h1>
+
+    <section>
+      <form id="login" onsubmit="event.preventDefault(); out.textContent = 'Signed in as ' + email.value;">
+        <label>Email <input id="email" type="email" /></label>
+        <label>Password <input id="pw" type="password" /></label>
+        <label>Plan
+          <select id="plan"><option value="free">Free</option><option value="pro">Pro</option></select>
+        </label>
+        <label><input type="checkbox" id="terms" /> I accept the terms</label>
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="out"></p>
+    </section>
+
+    <section>
+      <div class="menu" id="account-menu">
+        <button type="button">Account</button>
+        <ul><li><a href="#settings" onclick="out2.textContent = 'Settings opened'">Settings</a></li></ul>
+      </div>
+      <p id="out2"></p>
+    </section>
+
+    <section>
+      <ul>
+        <li data-testid="row-alpha">alpha <button>Delete</button></li>
+        <li data-testid="row-beta">beta <button>Delete</button></li>
+      </ul>
+      <p id="out3"></p>
+    </section>
+
+    <section>
+      <div class="card" draggable="true" id="cardA">Card A</div>
+      <div class="zone" id="zone">Drop here</div>
+      <p id="out4"></p>
+    </section>
+
+    <a href="page2.html">Go to page 2</a>
+
+    <script>
+      const menu = document.getElementById('account-menu');
+      menu.addEventListener('mouseenter', () => setTimeout(() => menu.classList.add('open'), 50));
+      menu.addEventListener('mouseleave', () => menu.classList.remove('open'));
+
+      document.querySelectorAll('li[data-testid] button').forEach((b) =>
+        b.addEventListener('click', () => {
+          const li = b.closest('li');
+          out3.textContent = 'Deleted ' + li.dataset.testid.replace('row-', '');
+          li.remove();
+        }),
+      );
+
+      const zone = document.getElementById('zone');
+      document.getElementById('cardA').addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'Card A'));
+      zone.addEventListener('dragover', (e) => e.preventDefault());
+      zone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        out4.textContent = 'Dropped: ' + e.dataTransfer.getData('text/plain');
+      });
+    </script>
+  </body>
+</html>

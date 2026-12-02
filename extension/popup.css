@@ -1,0 +1,55 @@
+:root {
+  --bg: #fff;
+  --fg: #1f1f1f;
+  --muted: #5f6368;
+  --border: #dadce0;
+  --code-bg: #f6f8fa;
+  --primary: #1a73e8;
+  --danger: #d93025;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #202124;
+    --fg: #e8eaed;
+    --muted: #9aa0a6;
+    --border: #3c4043;
+    --code-bg: #171717;
+    --primary: #8ab4f8;
+    --danger: #f28b82;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  width: 520px;
+  margin: 0;
+  padding: 12px 14px 14px;
+  font: 13px/1.4 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+}
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+h1 { font-size: 15px; margin: 0; }
+.pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); }
+.pill.rec { background: var(--danger); border-color: var(--danger); color: #fff; }
+.options { display: grid; gap: 6px; margin-bottom: 10px; }
+.field { display: grid; gap: 4px; color: var(--muted); }
+.field input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; }
+.actions { display: flex; gap: 8px; }
+button {
+  font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--fg);
+}
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--bg); flex: 1; }
+button.danger { background: var(--danger); border-color: var(--danger); color: var(--bg); flex: 1; }
+.error { color: var(--danger); margin: 8px 0 0; }
+.hint { color: var(--muted); font-size: 12px; margin: 8px 0; }
+.output-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: var(--muted); }
+.output-head div { display: flex; gap: 4px; }
+.output-head button { padding: 3px 8px; font-size: 12px; }
+pre {
+  margin: 0; max-height: 300px; overflow: auto; padding: 10px;
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
+}

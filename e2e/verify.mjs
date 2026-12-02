@@ -1,0 +1,91 @@
+import { chromium } from '@playwright/test';
+import { createServer } from 'node:http';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { generateTest } from '../extension/codegen.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const extPath = path.resolve(here, '../extension');
+const demoDir = path.join(here, 'demo');
+
+const server = createServer(async (req, res) => {
+  try {
+    const file = path.join(demoDir, req.url === '/' ? 'index.html' : req.url.split('?')[0]);
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': 'text/html' }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const context = await chromium.launchPersistentContext('', {
+  channel: 'chromium',
+  headless: true,
+  viewport: { width: 1000, height: 700 },
+  args: [`--disable-extensions-except=${extPath}`, `--load-extension=${extPath}`],
+});
+
+try {
+  const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  const extId = new URL(sw.url()).host;
+
+  const page = await context.newPage();
+  await page.goto(`${base}/index.html`);
+
+  const ctl = await context.newPage();
+  await ctl.goto(`chrome-extension://${extId}/popup.html`);
+  const send = (msg) => ctl.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const tabId = await ctl.evaluate(async (url) => (await chrome.tabs.query({ url }))[0].id, `${base}/index.html`);
+
+  console.log('start:', await send({ type: 'start', tabId }));
+  await page.bringToFront();
+  const pause = () => page.waitForTimeout(150);
+
+  await page.click('#email'); await page.keyboard.type('a@b.co'); await pause();
+  await page.click('#pw'); await page.keyboard.type('secret'); await pause();
+  await page.focus('#plan'); await page.keyboard.type('p'); await pause();
+  await page.click('#terms'); await pause();
+  await page.click('button[type=submit]'); await pause();
+  await page.click('#out', { modifiers: ['Alt'] }); await pause();
+
+  await page.hover('#account-menu > button'); await page.waitForTimeout(900);
+  await page.click('text=Settings'); await pause();
+
+  await page.click('li[data-testid=row-beta] button'); await pause();
+  await page.dragAndDrop('#cardA', '#zone'); await pause();
+  await page.click('#out4', { modifiers: ['Alt'] }); await pause();
+
+  await page.click('text=Go to page 2');
+  await page.waitForLoadState('load'); await page.waitForTimeout(500);
+  await page.click('input[placeholder="Search docs"]'); await page.keyboard.type('locators'); await pause();
+  await page.click('h1', { modifiers: ['Alt'] }); await pause();
+
+  console.log('stop:', await send({ type: 'stop' }));
+
+  const { steps, rec } = await ctl.evaluate(() => chrome.storage.session.get(['steps', 'rec']));
+  await ctl.reload();
+  const popupCode = await ctl.textContent('#code');
+
+  const outDir = path.join(here, 'generated');
+  await mkdir(outDir, { recursive: true });
+  await writeFile(path.join(outDir, 'steps.json'), JSON.stringify(steps, null, 2));
+  await writeFile(path.join(outDir, 'recorded.spec.ts'), popupCode);
+  await writeFile(
+    path.join(outDir, 'recorded-mouse-path.spec.ts'),
+    generateTest(steps, { testName: 'recorded flow (mouse path)', viewport: rec.viewport, mousePath: true }),
+  );
+  console.log('\n----- popup output -----\n' + popupCode);
+} finally {
+  await context.close();
+}
+
+const code = await new Promise((resolve) =>
+  spawn('npx', ['playwright', 'test', '--reporter=list'], { cwd: here, stdio: 'inherit' }).on('exit', resolve),
+);
+server.close();
+console.log(code === 0 ? '\nGenerated tests PASSED' : '\nGenerated tests FAILED');
+process.exitCode = code;

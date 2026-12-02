@@ -1,0 +1,128 @@
+import { generateTest } from './codegen.js';
+import { loadVideo, deleteVideo } from './videoStore.js';
+
+const $ = (id) => document.getElementById(id);
+const DEFAULT_OPTIONS = { video: true, hover: true, mousePath: false, testName: 'recorded flow' };
+
+let options = { ...DEFAULT_OPTIONS };
+let state = { rec: { recording: false }, steps: [] };
+
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recorded-flow';
+
+function showError(msg) {
+  $('error').textContent = msg ?? '';
+  $('error').hidden = !msg;
+}
+
+function render() {
+  const recording = !!state.rec?.recording;
+  $('status').textContent = recording ? 'Recording' : 'Idle';
+  $('status').classList.toggle('rec', recording);
+  $('start').hidden = recording;
+  $('stop').hidden = !recording;
+  for (const id of ['optVideo', 'testName']) $(id).disabled = recording;
+
+  const steps = state.steps ?? [];
+  $('stepCount').textContent = `${steps.length} step${steps.length === 1 ? '' : 's'}`;
+  $('code').textContent = steps.length
+    ? generateTest(steps, { testName: options.testName, viewport: state.rec?.viewport, mousePath: options.mousePath })
+    : '// Press "Start recording", then interact with the page.';
+  for (const id of ['copy', 'download', 'clear']) $(id).disabled = !steps.length;
+}
+
+async function refreshVideoButton() {
+  const blob = await loadVideo().catch(() => null);
+  $('video').hidden = !blob || state.rec?.recording;
+  if (blob) $('video').textContent = `.webm (${(blob.size / 1e6).toFixed(1)} MB)`;
+}
+
+async function saveOptions() {
+  options = {
+    testName: $('testName').value.trim() || DEFAULT_OPTIONS.testName,
+    video: $('optVideo').checked,
+    hover: $('optHover').checked,
+    mousePath: $('optMousePath').checked,
+  };
+  await chrome.storage.local.set({ options });
+  render();
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function start() {
+  showError();
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) throw new Error('No active tab');
+    let streamId;
+    if (options.video) {
+      await deleteVideo().catch(() => {});
+      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    }
+    const res = await chrome.runtime.sendMessage({ type: 'start', tabId: tab.id, streamId });
+    if (!res?.ok) throw new Error(res?.error ?? 'Failed to start');
+    window.close();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function stop() {
+  showError();
+  const res = await chrome.runtime.sendMessage({ type: 'stop' });
+  if (!res?.ok) showError(res?.error ?? 'Failed to stop');
+  await refreshVideoButton();
+}
+
+async function init() {
+  const [{ options: saved }, session] = await Promise.all([
+    chrome.storage.local.get('options'),
+    chrome.storage.session.get(['rec', 'steps']),
+  ]);
+  options = { ...DEFAULT_OPTIONS, ...saved };
+  state = { rec: session.rec ?? { recording: false }, steps: session.steps ?? [] };
+
+  $('testName').value = options.testName;
+  $('optVideo').checked = options.video;
+  $('optHover').checked = options.hover;
+  $('optMousePath').checked = options.mousePath;
+
+  for (const id of ['testName', 'optVideo', 'optHover', 'optMousePath']) $(id).addEventListener('change', saveOptions);
+  $('start').addEventListener('click', start);
+  $('stop').addEventListener('click', stop);
+  $('copy').addEventListener('click', async () => {
+    await navigator.clipboard.writeText($('code').textContent);
+    $('copy').textContent = 'Copied';
+    setTimeout(() => ($('copy').textContent = 'Copy'), 1200);
+  });
+  $('download').addEventListener('click', () =>
+    downloadBlob(new Blob([$('code').textContent], { type: 'text/plain' }), `${slug(options.testName)}.spec.ts`),
+  );
+  $('video').addEventListener('click', async () => {
+    const blob = await loadVideo();
+    if (blob) downloadBlob(blob, `${slug(options.testName)}.webm`);
+  });
+  $('clear').addEventListener('click', async () => {
+    await chrome.runtime.sendMessage({ type: 'clear' });
+    await deleteVideo().catch(() => {});
+    await refreshVideoButton();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'session') return;
+    if (changes.rec) state.rec = changes.rec.newValue ?? { recording: false };
+    if (changes.steps) state.steps = changes.steps.newValue ?? [];
+    render();
+    if (changes.rec) refreshVideoButton();
+  });
+
+  render();
+  await refreshVideoButton();
+}
+
+init();

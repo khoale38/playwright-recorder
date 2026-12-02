@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Playwright Recorder",
+  "version": "0.1.0",
+  "description": "Record the screen and track mouse/keyboard interactions to generate Playwright e2e tests.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Playwright Recorder"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabCapture",
+    "offscreen",
+    "webNavigation",
+    "downloads"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "commands": {
+    "toggle-recording": {
+      "suggested_key": { "default": "Alt+Shift+R" },
+      "description": "Start / stop recording (without video)"
+    }
+  }
+}

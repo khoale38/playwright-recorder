@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Playwright Recorder</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Playwright Recorder</h1>
+      <span id="status" class="pill">Idle</span>
+    </header>
+
+    <section class="options">
+      <label class="field">
+        Test name
+        <input id="testName" type="text" />
+      </label>
+      <label><input id="optVideo" type="checkbox" /> Record tab video</label>
+      <label><input id="optHover" type="checkbox" /> Detect hovers (mouse dwell)</label>
+      <label><input id="optMousePath" type="checkbox" /> Replay raw mouse path</label>
+    </section>
+
+    <div class="actions">
+      <button id="start" class="primary">● Start recording</button>
+      <button id="stop" class="danger" hidden>■ Stop</button>
+    </div>
+
+    <p id="error" class="error" hidden></p>
+    <p class="hint">Alt+click an element while recording to add an assertion. Alt+Shift+R toggles recording (no video).</p>
+
+    <section class="output">
+      <div class="output-head">
+        <span id="stepCount">0 steps</span>
+        <div>
+          <button id="copy">Copy</button>
+          <button id="download">.spec.ts</button>
+          <button id="video" hidden>.webm</button>
+          <button id="clear">Clear</button>
+        </div>
+      </div>
+      <pre><code id="code"></code></pre>
+    </section>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

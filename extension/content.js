@@ -1,0 +1,587 @@
+(() => {
+  if (window.__pwRecorderLoaded) return;
+  window.__pwRecorderLoaded = true;
+
+  const TEST_ID_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
+  const INTERACTIVE = [
+    'button', 'a[href]', 'input', 'select', 'textarea', 'summary', 'label',
+    '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=tab]', '[role=menuitem]',
+    '[role=menuitemcheckbox]', '[role=menuitemradio]', '[role=option]', '[role=switch]', '[role=combobox]',
+    '[role=textbox]', '[role=treeitem]', '[contenteditable=""]', '[contenteditable=true]',
+    ...TEST_ID_ATTRS.map((a) => `[${a}]`),
+  ].join(',');
+  const NAME_FROM_CONTENT = new Set([
+    'button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
+    'option', 'heading', 'cell', 'columnheader', 'rowheader', 'switch', 'treeitem', 'tooltip',
+  ]);
+  const TEXT_INPUT_TYPES = new Set([
+    '', 'text', 'email', 'password', 'search', 'tel', 'url', 'number', 'date', 'time',
+    'datetime-local', 'month', 'week', 'color', 'range',
+  ]);
+  const SPECIAL_KEYS = new Set([
+    'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    'Backspace', 'Delete', 'PageUp', 'PageDown', 'Home', 'End', ' ',
+  ]);
+
+  let recording = false;
+  let options = {};
+
+  const q = (s) =>
+    "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r') + "'";
+  const norm = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
+  const cssAttr = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+  function send(step) {
+    lastHoverLocator = step.action === 'hover' ? step.locator : null;
+    chrome.runtime.sendMessage({ type: 'step', step }).catch(() => {});
+  }
+
+
+  function isHidden(el) {
+    if (el.closest('[aria-hidden="true"]')) return true;
+    if (typeof el.checkVisibility === 'function') {
+      return !el.checkVisibility({ visibilityProperty: true });
+    }
+    const style = getComputedStyle(el);
+    return style.display === 'none' || style.visibility === 'hidden';
+  }
+
+  function implicitRole(el) {
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    switch (tag) {
+      case 'button': return 'button';
+      case 'a': case 'area': return el.hasAttribute('href') ? 'link' : null;
+      case 'input':
+        if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button';
+        if (type === 'checkbox') return 'checkbox';
+        if (type === 'radio') return 'radio';
+        if (type === 'range') return 'slider';
+        if (type === 'number') return 'spinbutton';
+        if (type === 'search') return el.hasAttribute('list') ? 'combobox' : 'searchbox';
+        if (['', 'text', 'email', 'tel', 'url'].includes(type)) return el.hasAttribute('list') ? 'combobox' : 'textbox';
+        return null;
+      case 'textarea': return 'textbox';
+      case 'select': return el.multiple || el.size > 1 ? 'listbox' : 'combobox';
+      case 'option': return 'option';
+      case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6': return 'heading';
+      case 'img': return el.getAttribute('alt') === '' ? 'presentation' : 'img';
+      case 'dialog': return 'dialog';
+      case 'nav': return 'navigation';
+      case 'li': return 'listitem';
+      case 'td': return 'cell';
+      case 'th': return 'columnheader';
+      case 'tr': return 'row';
+      default: return null;
+    }
+  }
+
+  const roleOf = (el) => (el.getAttribute('role') || '').trim().split(/\s+/)[0] || implicitRole(el);
+
+  function textFromContent(el) {
+    let out = '';
+    for (const node of el.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) out += node.data;
+      else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (['SCRIPT', 'STYLE', 'TEMPLATE'].includes(node.tagName) || isHidden(node)) continue;
+        if (node.hasAttribute('aria-label')) out += ' ' + node.getAttribute('aria-label') + ' ';
+        else if (node.tagName === 'IMG') out += ' ' + (node.getAttribute('alt') || '') + ' ';
+        else out += ' ' + textFromContent(node) + ' ';
+      }
+    }
+    return out;
+  }
+
+  function idsText(ids) {
+    return norm(ids.split(/\s+/).map((id) => document.getElementById(id)).filter(Boolean).map((n) => textFromContent(n)).join(' '));
+  }
+
+  function labelText(el) {
+    const labelledby = el.getAttribute('aria-labelledby');
+    if (labelledby) return idsText(labelledby);
+    if (el.getAttribute('aria-label')) return norm(el.getAttribute('aria-label'));
+    if (el.labels?.length) {
+      return norm([...el.labels].map((l) => {
+        const clone = l.cloneNode(true);
+        clone.querySelectorAll('input,select,textarea').forEach((c) => c.remove());
+        return clone.textContent;
+      }).join(' '));
+    }
+    return '';
+  }
+
+  function accName(el, role = roleOf(el)) {
+    const label = labelText(el);
+    if (label) return label;
+    const tag = el.tagName;
+    if (tag === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) {
+      return norm(el.value) || (el.type === 'submit' ? 'Submit' : el.type === 'reset' ? 'Reset' : '');
+    }
+    if (tag === 'INPUT' && el.type === 'image') return norm(el.alt);
+    if (tag === 'IMG') return norm(el.getAttribute('alt'));
+    if (NAME_FROM_CONTENT.has(role)) {
+      const text = norm(textFromContent(el));
+      if (text) return text;
+    }
+    return norm(el.getAttribute('title'));
+  }
+
+
+  const testIdOf = (el) => {
+    for (const attr of TEST_ID_ATTRS) {
+      const value = el.getAttribute(attr);
+      if (value) return { attr, value };
+    }
+    return null;
+  };
+
+  const isStableId = (id) => id && !/\d{3,}|^[:_-]|:r\w+:|^ember|^react|^mui-|^radix-/i.test(id);
+
+  const nameMatches = (actual, wanted, exact) =>
+    exact ? actual === wanted : actual.toLowerCase().includes(wanted.toLowerCase());
+
+  function shortenName(name) {
+    if (name.length <= 50) return name;
+    const cut = name.slice(0, 50);
+    return cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : 50);
+  }
+
+  const all = (root) => root.querySelectorAll('*');
+
+  function matchByRole(root, role, name, exact) {
+    const out = [];
+    for (const e of all(root)) {
+      if (roleOf(e) !== role || isHidden(e)) continue;
+      if (nameMatches(accName(e, role), name, exact)) out.push(e);
+    }
+    return out;
+  }
+
+  function matchByLabel(root, text) {
+    const t = text.toLowerCase();
+    return [...root.querySelectorAll('input,select,textarea,[aria-label],[aria-labelledby]')].filter((e) =>
+      labelText(e).toLowerCase().includes(t),
+    );
+  }
+
+  function matchByText(root, text) {
+    return [...all(root)].filter((e) => {
+      if (['SCRIPT', 'STYLE', 'HEAD', 'TITLE'].includes(e.tagName)) return false;
+      if (norm(e.textContent) !== text) return false;
+      return ![...e.children].some((c) => norm(c.textContent) === text);
+    });
+  }
+
+  const matchByAttr = (root, attr, value) =>
+    [...root.querySelectorAll(`[${attr}="${cssAttr(value)}"]`)];
+
+  function candidates(el) {
+    const out = [];
+    const tid = testIdOf(el);
+    if (tid) {
+      const code = tid.attr === 'data-testid' ? `getByTestId(${q(tid.value)})` : `locator(${q(`[${tid.attr}="${cssAttr(tid.value)}"]`)})`;
+      out.push({ code, match: (root) => matchByAttr(root, tid.attr, tid.value) });
+    }
+
+    const role = roleOf(el);
+    const name = role ? accName(el, role) : '';
+    if (role && name) {
+      const short = shortenName(name);
+      out.push({ code: `getByRole(${q(role)}, { name: ${q(short)} })`, match: (root) => matchByRole(root, role, short, false) });
+      out.push({ code: `getByRole(${q(role)}, { name: ${q(name)}, exact: true })`, match: (root) => matchByRole(root, role, name, true) });
+    }
+
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
+      const label = labelText(el);
+      if (label) out.push({ code: `getByLabel(${q(label)})`, match: (root) => matchByLabel(root, label) });
+      const ph = el.getAttribute('placeholder');
+      if (ph) out.push({ code: `getByPlaceholder(${q(ph)})`, match: (root) => matchByAttr(root, 'placeholder', ph) });
+    }
+
+    const alt = el.getAttribute('alt');
+    if (alt) out.push({ code: `getByAltText(${q(alt)})`, match: (root) => matchByAttr(root, 'alt', alt) });
+    const title = el.getAttribute('title');
+    if (title) out.push({ code: `getByTitle(${q(title)})`, match: (root) => matchByAttr(root, 'title', title) });
+
+    const text = norm(el.textContent);
+    if (text && text.length <= 80 && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
+      out.push({ code: `getByText(${q(text)}, { exact: true })`, match: (root) => matchByText(root, text) });
+    }
+
+    if (el.id && isStableId(el.id)) {
+      const sel = `#${CSS.escape(el.id)}`;
+      out.push({ code: `locator(${q(sel)})`, match: (root) => [...root.querySelectorAll(sel)] });
+    }
+    const nameAttr = el.getAttribute('name');
+    if (nameAttr && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) {
+      const sel = `${el.tagName.toLowerCase()}[name="${cssAttr(nameAttr)}"]`;
+      out.push({ code: `locator(${q(sel)})`, match: (root) => [...root.querySelectorAll(sel)] });
+    }
+    return out;
+  }
+
+  function uniqueIn(root, el) {
+    for (const c of candidates(el)) {
+      const found = c.match(root);
+      if (found.length === 1 && found[0] === el) return c.code;
+    }
+    return null;
+  }
+
+  function scopeFor(el) {
+    for (let cur = el.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
+      const tid = testIdOf(cur);
+      const hasId = cur.id && isStableId(cur.id);
+      if (!tid && !hasId) continue;
+      const scopeCode = uniqueIn(document, cur);
+      if (!scopeCode) continue;
+      const inner = uniqueIn(cur, el);
+      if (inner) return `${scopeCode}.${inner}`;
+    }
+    return null;
+  }
+
+  function cssPath(el) {
+    const parts = [];
+    for (let cur = el; cur && cur.nodeType === 1 && cur !== document.documentElement; cur = cur.parentElement) {
+      if (cur.id && isStableId(cur.id)) {
+        parts.unshift(`#${CSS.escape(cur.id)}`);
+        break;
+      }
+      const tid = testIdOf(cur);
+      if (tid && cur !== el) {
+        parts.unshift(`[${tid.attr}="${cssAttr(tid.value)}"]`);
+        break;
+      }
+      let part = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (parent) {
+        const same = [...parent.children].filter((c) => c.tagName === cur.tagName);
+        if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      if (document.querySelectorAll(parts.join(' > ')).length === 1) break;
+    }
+    return parts.join(' > ');
+  }
+
+  function locatorFor(el) {
+    const direct = uniqueIn(document, el);
+    if (direct) return direct;
+    const scoped = scopeFor(el);
+    if (scoped) return scoped;
+
+    for (const c of candidates(el)) {
+      const found = c.match(document);
+      const idx = found.indexOf(el);
+      if (idx >= 0 && found.length <= 10 && !c.code.startsWith('locator(')) {
+        return idx === 0 ? `${c.code}.first()` : `${c.code}.nth(${idx})`;
+      }
+    }
+    return `locator(${q(cssPath(el))})`;
+  }
+
+  function actionTarget(node) {
+    let el = node instanceof Element ? node : node?.parentElement;
+    if (!el) return document.body;
+    if (el.tagName === 'OPTION') el = el.closest('select') ?? el;
+    return el.closest(INTERACTIVE) ?? el;
+  }
+
+  const deepTarget = (e) => e.composedPath?.()[0] ?? e.target;
+
+  const isTextEntry = (el) =>
+    (el.tagName === 'INPUT' && TEXT_INPUT_TYPES.has((el.type || '').toLowerCase())) ||
+    el.tagName === 'TEXTAREA' ||
+    el.isContentEditable;
+
+  const isCheckable = (el) => el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio');
+
+  function labelsCheckable(el) {
+    const label = el.tagName === 'LABEL' ? el : el.closest('label');
+    return !!label?.control && isCheckable(label.control);
+  }
+
+  const modifiersOf = (e) => ['Control', 'Meta', 'Shift'].filter((m) => e.getModifierState(m));
+
+
+  let path = [];
+  let lastSample = 0;
+
+  function takePath() {
+    const p = path;
+    path = [];
+    if (p.length <= 8) return p;
+    const step = (p.length - 1) / 7;
+    return Array.from({ length: 8 }, (_, i) => p[Math.round(i * step)]);
+  }
+
+  let mutationCount = 0;
+  new MutationObserver((muts) => {
+    for (const m of muts) mutationCount += m.type === 'childList' ? m.addedNodes.length : 1;
+  }).observe(document, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ['style', 'class', 'hidden', 'aria-expanded', 'open'],
+  });
+
+  let hoverEl = null;
+  let hoverTimer = null;
+  let lastHoverLocator = null;
+
+  function trackHover(e) {
+    if (!options.hover) return;
+    const el = actionTarget(deepTarget(e));
+    if (el === hoverEl) return;
+    hoverEl = el;
+    clearTimeout(hoverTimer);
+    const before = mutationCount;
+    hoverTimer = setTimeout(() => {
+      if (!recording || mutationCount === before || el === document.body || el === document.documentElement) return;
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height > innerWidth * innerHeight * 0.4) return;
+      const locator = locatorFor(el);
+      if (locator !== lastHoverLocator) send({ action: 'hover', locator, path: takePath() });
+    }, 600);
+  }
+
+  let down = null;
+  let suppressClickUntil = 0;
+
+
+  let overlay = null;
+
+  function mountOverlay() {
+    if (overlay) return;
+    const host = document.createElement('pw-recorder-overlay');
+    host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = `
+      <style>
+        .cursor{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;
+          background:rgba(255,64,64,.35);border:2px solid rgba(255,64,64,.9);transition:transform .08s;left:-50px;top:-50px}
+        .cursor.down{transform:scale(.7)}
+        .ripple{position:fixed;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;
+          border:3px solid #1a73e8;animation:r .5s ease-out forwards}
+        .ripple.assert{border-color:#188038}
+        @keyframes r{to{transform:scale(4);opacity:0}}
+        .badge{position:fixed;top:8px;right:8px;font:600 12px/1 system-ui,sans-serif;color:#fff;
+          background:rgba(217,48,37,.92);padding:6px 10px;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+        .badge span{font-weight:400;opacity:.85;margin-left:6px}
+        .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
+        @keyframes f{to{opacity:0}}
+      </style>
+      <div class="badge">● REC<span>Alt+click to assert</span></div>
+      <div class="cursor"></div>`;
+    (document.documentElement || document).appendChild(host);
+    overlay = { host, root, cursor: root.querySelector('.cursor') };
+  }
+
+  function unmountOverlay() {
+    overlay?.host.remove();
+    overlay = null;
+  }
+
+  function ripple(x, y, cls = '') {
+    if (!overlay) return;
+    const r = document.createElement('div');
+    r.className = `ripple ${cls}`;
+    r.style.left = `${x}px`;
+    r.style.top = `${y}px`;
+    overlay.root.appendChild(r);
+    setTimeout(() => r.remove(), 600);
+  }
+
+  function flash(el) {
+    if (!overlay) return;
+    const rect = el.getBoundingClientRect();
+    const f = document.createElement('div');
+    f.className = 'flash';
+    Object.assign(f.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    overlay.root.appendChild(f);
+    setTimeout(() => f.remove(), 900);
+  }
+
+
+  function recordAssertion(el) {
+    const target = isTextEntry(actionTarget(el)) || isCheckable(actionTarget(el)) || actionTarget(el).tagName === 'SELECT'
+      ? actionTarget(el)
+      : el;
+    const locator = locatorFor(target);
+    if (isCheckable(target)) send({ action: 'assertChecked', locator, value: target.checked });
+    else if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
+      send({ action: 'assertValue', locator, value: target.value, sensitive: target.type === 'password' });
+    } else {
+      const text = norm(target.textContent);
+      if (text && text.length <= 120) send({ action: 'assertText', locator, value: text });
+      else send({ action: 'assertVisible', locator });
+    }
+    flash(target);
+  }
+
+  function swallow(e) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+
+  const handlers = {
+    mousemove(e) {
+      if (overlay) {
+        overlay.cursor.style.left = `${e.clientX}px`;
+        overlay.cursor.style.top = `${e.clientY}px`;
+      }
+      const now = performance.now();
+      if (now - lastSample >= 40) {
+        path.push({ x: Math.round(e.clientX), y: Math.round(e.clientY) });
+        if (path.length > 300) path.shift();
+        lastSample = now;
+      }
+      trackHover(e);
+    },
+
+    pointerdown(e) {
+      if (e.altKey) swallow(e);
+    },
+
+    mousedown(e) {
+      overlay?.cursor.classList.add('down');
+      if (e.altKey) return swallow(e);
+      if (e.button !== 0) return;
+      const el = actionTarget(deepTarget(e));
+      down = { x: e.clientX, y: e.clientY, el, locator: locatorFor(el), html5: false };
+    },
+
+    dragstart() {
+      if (down) down.html5 = true;
+    },
+
+    mouseup(e) {
+      overlay?.cursor.classList.remove('down');
+      if (e.altKey) return swallow(e);
+      const start = down;
+      down = null;
+      if (!start || e.button !== 0) return;
+      const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      const selecting = String(getSelection() ?? '').length > 0;
+      if (dist < 12 || (selecting && !start.html5) || start.el.tagName === 'INPUT') return;
+      const targetEl = actionTarget(deepTarget(e));
+      if (targetEl === start.el && !start.html5) return;
+      send({
+        action: 'drag',
+        locator: start.locator,
+        target: locatorFor(targetEl),
+        from: { x: Math.round(start.x), y: Math.round(start.y) },
+        to: { x: Math.round(e.clientX), y: Math.round(e.clientY) },
+        path: takePath(),
+      });
+      suppressClickUntil = performance.now() + 150;
+    },
+
+    drop(e) {
+      if (!down?.html5) return;
+      handlers.mouseup(e);
+    },
+
+    click(e) {
+      if (e.altKey) {
+        swallow(e);
+        recordAssertion(deepTarget(e));
+        ripple(e.clientX, e.clientY, 'assert');
+        return;
+      }
+      if (performance.now() < suppressClickUntil) return;
+      const target = actionTarget(deepTarget(e));
+      if (isCheckable(target) || labelsCheckable(target) || target.tagName === 'SELECT') return;
+      if (e.detail === 0) return;
+      ripple(e.clientX, e.clientY);
+      send({
+        action: 'click',
+        locator: locatorFor(target),
+        modifiers: modifiersOf(e),
+        point: { x: Math.round(e.clientX), y: Math.round(e.clientY) },
+        path: takePath(),
+      });
+    },
+
+    dblclick(e) {
+      if (e.altKey) return;
+      const target = actionTarget(deepTarget(e));
+      if (isCheckable(target) || target.tagName === 'SELECT') return;
+      send({ action: 'dblclick', locator: locatorFor(target), path: takePath() });
+    },
+
+    contextmenu(e) {
+      if (e.altKey) return;
+      send({ action: 'click', button: 'right', locator: locatorFor(actionTarget(deepTarget(e))), path: takePath() });
+    },
+
+    input(e) {
+      const raw = deepTarget(e);
+      const el = raw.isContentEditable ? raw.closest('[contenteditable]:not([contenteditable=false])') ?? raw : raw;
+      if (!isTextEntry(el)) return;
+      const sensitive = el.type === 'password';
+      send({
+        action: 'fill',
+        locator: locatorFor(el),
+        value: sensitive ? '' : el.isContentEditable ? el.innerText : el.value,
+        sensitive,
+      });
+    },
+
+    change(e) {
+      const el = deepTarget(e);
+      if (isCheckable(el)) {
+        send({ action: el.checked || el.type === 'radio' ? 'check' : 'uncheck', locator: locatorFor(el) });
+      } else if (el.tagName === 'SELECT') {
+        const values = [...el.selectedOptions].map((o) => o.value);
+        send({ action: 'select', locator: locatorFor(el), value: el.multiple ? values : values[0] });
+      } else if (el.tagName === 'INPUT' && el.type === 'file') {
+        send({ action: 'upload', locator: locatorFor(el), value: [...el.files].map((f) => f.name) });
+      }
+    },
+
+    keydown(e) {
+      if (e.altKey && e.key === 'Alt') return;
+      const el = actionTarget(deepTarget(e));
+      const textEntry = isTextEntry(el);
+      const hasMod = e.ctrlKey || e.metaKey;
+      if (textEntry && !['Enter', 'Escape'].includes(e.key)) return;
+      if (!textEntry && !SPECIAL_KEYS.has(e.key) && !hasMod) return;
+      if (hasMod && ['Control', 'Meta', 'Shift'].includes(e.key)) return;
+      if (e.key === ' ' && isCheckable(el)) return;
+
+      const combo = [...modifiersOf(e).filter((m) => m !== e.key), e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toLowerCase() : e.key].join('+');
+      const onPage = el === document.body || el === document.documentElement;
+      send({ action: 'press', locator: onPage ? null : locatorFor(el), key: combo });
+    },
+  };
+
+  for (const [type, fn] of Object.entries(handlers)) {
+    window.addEventListener(type, (e) => {
+      if (recording && e.isTrusted) fn(e);
+    }, true);
+  }
+
+  function setRecording(on, opts) {
+    recording = on;
+    options = opts ?? options;
+    path = [];
+    down = null;
+    lastHoverLocator = null;
+    clearTimeout(hoverTimer);
+    if (on) mountOverlay();
+    else unmountOverlay();
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === 'ping') sendResponse({ ok: true });
+    else if (msg.type === 'get-viewport') sendResponse({ viewport: { width: innerWidth, height: innerHeight } });
+    else if (msg.type === 'recording') {
+      setRecording(msg.on, msg.options);
+      sendResponse({ ok: true });
+    }
+  });
+
+  chrome.runtime.sendMessage({ type: 'hello' })
+    .then((res) => res?.recording && setRecording(true, res.options))
+    .catch(() => {});
+})();
