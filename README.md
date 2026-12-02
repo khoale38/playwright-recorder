@@ -69,6 +69,16 @@ test('recorded flow', async ({ page }) => {
 BASE_URL=https://other-tenant.example.com E2E_DATA='{"itemName":"Smoke job"}' npx playwright test
 ```
 
+### Web components and shadow DOM
+
+Locators look inside open shadow roots, the same way Playwright's do, so component libraries like Skedulo's Breeze work:
+
+- **Slotted text** is followed through `<slot>`s when computing names and text.
+- **A clicked custom element** with a single control in its shadow root, like a `<brz-button>` wrapping a `<button>`, is recorded as that control: `getByRole('button', { name: 'Save' })`.
+- **Text that only arrives through a slot** is asserted with `toBeVisible()` on a role/name locator. Playwright's `toHaveText()` reads `textContent`, which is empty for slotted content.
+
+Closed shadow roots can't be seen into.
+
 ### Iframes
 
 The recorder runs in every frame, cross-origin ones included. When recording starts, each frame asks its parent window which `<iframe>` element holds it, and the parent answers with a locator for that element. Nested frames chain the answers. Steps inside a frame come out as:
