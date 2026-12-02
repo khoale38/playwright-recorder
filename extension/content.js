@@ -697,6 +697,40 @@
     },
   };
 
+  function showResult(code) {
+    document.querySelector('pw-recorder-result')?.remove();
+    const host = document.createElement('pw-recorder-result');
+    host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        .panel{width:min(640px,calc(100vw - 32px));background:#fff;color:#1f1f1f;border:1px solid #dadce0;
+          border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);font:13px system-ui,sans-serif}
+        header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #dadce0}
+        button{font:inherit;padding:3px 10px;border:1px solid #dadce0;border-radius:6px;background:#fff;cursor:pointer;margin-left:4px}
+        pre{margin:0;padding:10px 12px;max-height:50vh;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre}
+      </style>
+      <div class="panel" role="dialog" aria-label="Generated Playwright test">
+        <header><b>Generated Playwright test</b><span><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
+        <pre></pre>
+      </div>`;
+    root.querySelector('pre').textContent = code;
+    root.querySelector('.copy').addEventListener('click', async (e) => {
+      await navigator.clipboard.writeText(code).catch(() => {});
+      e.target.textContent = 'Copied';
+    });
+    root.querySelector('.close').addEventListener('click', () => host.remove());
+    (document.documentElement || document).appendChild(host);
+  }
+
+  if (isTop) {
+    window.addEventListener('keydown', (e) => {
+      if (!e.isTrusted || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.code !== 'KeyR') return;
+      swallow(e);
+      chrome.runtime.sendMessage({ type: 'page-toggle' }).catch(() => {});
+    }, true);
+  }
+
   for (const [type, fn] of Object.entries(handlers)) {
     window.addEventListener(type, (e) => {
       if (recording && e.isTrusted) fn(e);
@@ -714,14 +748,21 @@
     down = null;
     lastHoverLocator = null;
     clearTimeout(hoverTimer);
-    if (on) mountOverlay();
-    else unmountOverlay();
+    if (on) {
+      document.querySelector('pw-recorder-result')?.remove();
+      mountOverlay();
+    } else {
+      unmountOverlay();
+    }
     updateBadge();
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'ping') sendResponse({ ok: true });
-    else if (msg.type === 'pointer-left') {
+    else if (msg.type === 'show-result') {
+      showResult(msg.code);
+      sendResponse({ ok: true });
+    } else if (msg.type === 'pointer-left') {
       pointerActive = false;
       pointer = null;
       sendResponse({ ok: true });

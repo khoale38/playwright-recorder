@@ -113,6 +113,15 @@ try {
   }
   console.log('\n----- unique-text variant (header) -----\n' + (await readFile(path.join(outDir, 'recorded-unique-text.spec.ts'), 'utf8')).split('test(')[0]);
   console.log('\n----- popup output -----\n' + popupCode);
+
+  await page.bringToFront();
+  await page.keyboard.press('Alt+Shift+KeyR'); await page.waitForTimeout(800);
+  const overlayOn = await page.evaluate(() => !!document.querySelector('pw-recorder-overlay'));
+  await page.click('input[placeholder="Search docs"]'); await page.keyboard.type(' again'); await page.waitForTimeout(200);
+  await page.keyboard.press('Alt+Shift+KeyR'); await page.waitForTimeout(1000);
+  const panelCode = await page.evaluate(() => document.querySelector('pw-recorder-result')?.shadowRoot.querySelector('pre').textContent ?? '');
+  console.log('\n----- in-page toggle -----\noverlay shown:', overlayOn, '\n' + panelCode);
+  if (!overlayOn || !panelCode.includes("getByPlaceholder('Search docs')")) throw new Error('In-page toggle or results panel failed');
 } finally {
   await context.close();
 }

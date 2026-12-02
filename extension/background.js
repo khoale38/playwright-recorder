@@ -1,4 +1,4 @@
-import { appendStep } from './codegen.js';
+import { appendStep, generateTest } from './codegen.js';
 
 const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow' };
 
@@ -77,7 +77,20 @@ async function startRecording({ tabId, streamId }) {
   await chrome.action.setBadgeText({ text: 'REC' });
 }
 
-async function stopRecording() {
+async function showResultInPage(tabId) {
+  const [{ steps = [], rec }, options] = await Promise.all([chrome.storage.session.get(['steps', 'rec']), getOptions()]);
+  if (!steps.length) return;
+  const code = generateTest(steps, {
+    testName: options.testName,
+    viewport: rec?.viewport,
+    startUrl: rec?.startUrl,
+    dynamic: options.dynamic ?? true,
+    uniqueText: !!options.uniqueText,
+  });
+  await chrome.tabs.sendMessage(tabId, { type: 'show-result', code }, { frameId: 0 }).catch(() => {});
+}
+
+async function stopRecording({ showResult = false } = {}) {
   const rec = await getRec();
   if (!rec.recording) return { ok: true };
 
@@ -95,6 +108,7 @@ async function stopRecording() {
     }
   }
   await queue;
+  if (showResult) await showResultInPage(rec.tabId);
   return { ok: true, videoSize };
 }
 
@@ -108,6 +122,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: true };
       case 'stop':
         return stopRecording();
+      case 'page-toggle': {
+        if (sender.frameId !== 0 || !sender.tab?.id) return { ok: false };
+        const rec = await getRec();
+        if (rec.recording) return stopRecording({ showResult: true });
+        await startRecording({ tabId: sender.tab.id });
+        return { ok: true };
+      }
       case 'clear':
         await chrome.storage.session.remove(['steps', 'rec']);
         return { ok: true };
@@ -176,7 +197,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   }
   if (command !== 'toggle-recording') return;
   try {
-    if (rec.recording) await stopRecording();
+    if (rec.recording) await stopRecording({ showResult: true });
     else if (tab?.id) await startRecording({ tabId: tab.id });
   } catch (err) {
     console.warn('[pw-recorder]', err.message);

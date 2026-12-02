@@ -17,7 +17,11 @@ export function launchWithExtension({ headless = false, profileDir = path.join(a
     channel: 'chromium',
     headless,
     viewport: null,
-    args: [`--disable-extensions-except=${extPath}`, `--load-extension=${extPath}`],
+    args: [
+      `--disable-extensions-except=${extPath}`,
+      `--load-extension=${extPath}`,
+      ...(process.env.CDP_PORT ? [`--remote-debugging-port=${process.env.CDP_PORT}`] : []),
+    ],
   });
 }
 
