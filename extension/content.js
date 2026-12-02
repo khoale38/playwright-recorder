@@ -2,7 +2,7 @@
   if (window.__pwRecorderLoaded) return;
   window.__pwRecorderLoaded = true;
 
-  const DEFAULT_TEST_ID_ATTRS = ['testcaseId', 'data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
+  const DEFAULT_TEST_ID_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
   const INTERACTIVE_BASE = [
     'button', 'a[href]', 'input', 'select', 'textarea', 'summary', 'label',
     '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=tab]', '[role=menuitem]',

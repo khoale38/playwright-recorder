@@ -92,8 +92,8 @@ Tests never contain raw mouse coordinates. The cursor position is only used to:
 
 Like Playwright codegen, it picks the first locator that matches exactly one element:
 
-1. A test-id attribute on the element, in priority order: `testcaseId`, then `data-testid` (as `getByTestId`), `data-test-id`, `data-test`, `data-cy`, `data-qa` (as `locator('[attr="…"]')`). Change the list in the popup's **Test ID attributes** field.
-   - If the element has none but a parent up to 3 levels up does, the locator is scoped to that parent: `locator('[testcaseId="summary-card"]').getByText('Total: 4 items')`.
+1. A test-id attribute on the element, in priority order: `data-testid` (as `getByTestId`), then `data-test-id`, `data-test`, `data-cy`, `data-qa` (as `locator('[attr="…"]')`). Change the list in the popup's **Test ID attributes** field.
+   - If the element has none but a parent up to 3 levels up does, the locator is scoped to that parent: `getByTestId('summary-card').getByText('Total: 4 items')`.
 2. `getByRole(role, { name })`, then `exact: true`
 3. `getByLabel`, `getByPlaceholder`, `getByAltText`, `getByTitle`
 4. `getByText(text, { exact: true })`

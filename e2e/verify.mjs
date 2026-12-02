@@ -61,8 +61,8 @@ try {
       const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
       return chrome.tabs.sendMessage(t, { type: 'assert', kind: k }, { frameId: pointerFrameId });
     }, [tabId, kind]);
-  await page.click('[testcaseId="refresh-summary"]'); await pause();
-  await page.click('[testcaseId="summary-card"] span', { modifiers: ['Alt'] }); await pause();
+  await page.click('[data-testid="refresh-summary"]'); await pause();
+  await page.click('[data-testid="summary-card"] span', { modifiers: ['Alt'] }); await pause();
   await page.click('#showBanner'); await pause();
   await page.hover('#banner', { position: { x: 3, y: 3 } }); await pause();
   await shortcut('visible'); await pause();

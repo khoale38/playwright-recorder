@@ -8,7 +8,7 @@ const DEFAULT_OPTIONS = {
   dynamic: true,
   uniqueText: false,
   testName: 'recorded flow',
-  testIdAttributes: 'testcaseId, data-testid, data-test-id, data-test, data-cy, data-qa',
+  testIdAttributes: 'data-testid, data-test-id, data-test, data-cy, data-qa',
 };
 
 let options = { ...DEFAULT_OPTIONS };
