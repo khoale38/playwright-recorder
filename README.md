@@ -100,6 +100,22 @@ popup.js ──start(tabId, streamId)──▶ background.js (service worker)
 - Steps live in `chrome.storage.session`, so recording survives page navigations and service-worker restarts.
 - `codegen.js` is a pure module (`appendStep`, `generateTest`) shared by the service worker, popup, and tests.
 
+## Record and replay on a real tenant
+
+```bash
+cd e2e && npm install && npx playwright install chromium
+npm run record -- https://your-tenant.example.com
+```
+
+This opens Chromium with the extension already loaded and a persistent profile in `e2e/.auth/`. Sign in, start recording from the puzzle-icon menu, run the flow, then click **Stop**. The launcher writes `e2e/tenant/<test-name>.spec.ts`, the steps JSON and the `.webm`, and saves your signed-in session to `e2e/.auth/state.json`.
+
+```bash
+npm run replay              # headless, reuses the saved session
+HEADED=1 npm run replay     # watch it run
+```
+
+On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e2e/tenant/` are git-ignored because they hold session cookies and tenant data.
+
 ## Verify
 
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
