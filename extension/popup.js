@@ -2,7 +2,14 @@ import { generateTest } from './codegen.js';
 import { loadVideo, deleteVideo } from './videoStore.js';
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_OPTIONS = { video: true, hover: true, dynamic: true, uniqueText: false, testName: 'recorded flow' };
+const DEFAULT_OPTIONS = {
+  video: true,
+  hover: true,
+  dynamic: true,
+  uniqueText: false,
+  testName: 'recorded flow',
+  testIdAttributes: 'testcaseId, data-testid, data-test-id, data-test, data-cy, data-qa',
+};
 
 let options = { ...DEFAULT_OPTIONS };
 let state = { rec: { recording: false }, steps: [] };
@@ -20,7 +27,7 @@ function render() {
   $('status').classList.toggle('rec', recording);
   $('start').hidden = recording;
   $('stop').hidden = !recording;
-  for (const id of ['optVideo', 'testName']) $(id).disabled = recording;
+  for (const id of ['optVideo', 'testName', 'testIdAttrs']) $(id).disabled = recording;
 
   const steps = state.steps ?? [];
   $('stepCount').textContent = `${steps.length} step${steps.length === 1 ? '' : 's'}`;
@@ -46,6 +53,7 @@ async function refreshVideoButton() {
 async function saveOptions() {
   options = {
     testName: $('testName').value.trim() || DEFAULT_OPTIONS.testName,
+    testIdAttributes: $('testIdAttrs').value.trim() || DEFAULT_OPTIONS.testIdAttributes,
     video: $('optVideo').checked,
     hover: $('optHover').checked,
     dynamic: $('optDynamic').checked,
@@ -96,12 +104,13 @@ async function init() {
   state = { rec: session.rec ?? { recording: false }, steps: session.steps ?? [] };
 
   $('testName').value = options.testName;
+  $('testIdAttrs').value = options.testIdAttributes;
   $('optVideo').checked = options.video;
   $('optHover').checked = options.hover;
   $('optDynamic').checked = options.dynamic;
   $('optUnique').checked = options.uniqueText;
 
-  for (const id of ['testName', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
+  for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
   $('copy').addEventListener('click', async () => {

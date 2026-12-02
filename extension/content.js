@@ -2,14 +2,22 @@
   if (window.__pwRecorderLoaded) return;
   window.__pwRecorderLoaded = true;
 
-  const TEST_ID_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
-  const INTERACTIVE = [
+  const DEFAULT_TEST_ID_ATTRS = ['testcaseId', 'data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
+  const INTERACTIVE_BASE = [
     'button', 'a[href]', 'input', 'select', 'textarea', 'summary', 'label',
     '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=tab]', '[role=menuitem]',
     '[role=menuitemcheckbox]', '[role=menuitemradio]', '[role=option]', '[role=switch]', '[role=combobox]',
     '[role=textbox]', '[role=treeitem]', '[contenteditable=""]', '[contenteditable=true]',
-    ...TEST_ID_ATTRS.map((a) => `[${a}]`),
-  ].join(',');
+  ];
+  let testIdAttrs = DEFAULT_TEST_ID_ATTRS;
+  const buildInteractive = () => [...INTERACTIVE_BASE, ...testIdAttrs.map((a) => `[${a}]`)].join(',');
+  let interactiveSelector = buildInteractive();
+
+  function applyTestIdAttrs(value) {
+    const list = String(value ?? '').split(/[\s,]+/).filter((a) => /^[A-Za-z_][\w:.-]*$/.test(a));
+    testIdAttrs = list.length ? list : DEFAULT_TEST_ID_ATTRS;
+    interactiveSelector = buildInteractive();
+  }
   const NAME_FROM_CONTENT = new Set([
     'button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
     'option', 'heading', 'cell', 'columnheader', 'rowheader', 'switch', 'treeitem', 'tooltip',
@@ -162,7 +170,7 @@
 
 
   const testIdOf = (el) => {
-    for (const attr of TEST_ID_ATTRS) {
+    for (const attr of testIdAttrs) {
       const value = el.getAttribute(attr);
       if (value) return { attr, value };
     }
@@ -300,7 +308,24 @@
     return parts.join(' > ');
   }
 
+  function nearTestIdScope(el) {
+    let cur = el.parentElement;
+    for (let depth = 0; cur && cur !== document.body && depth < 3; depth++, cur = cur.parentElement) {
+      if (!testIdOf(cur)) continue;
+      const scopeCode = uniqueIn(document, cur);
+      const inner = scopeCode && uniqueIn(cur, el);
+      if (inner) return `${scopeCode}.${inner}`;
+    }
+    return null;
+  }
+
   function locatorFor(el) {
+    if (testIdOf(el)) {
+      const own = uniqueIn(document, el);
+      if (own) return own;
+    }
+    const near = nearTestIdScope(el);
+    if (near) return near;
     const direct = uniqueIn(document, el);
     if (direct) return direct;
     const scoped = scopeFor(el);
@@ -320,7 +345,7 @@
     let el = node instanceof Element ? node : node?.parentElement;
     if (!el) return document.body;
     if (el.tagName === 'OPTION') el = el.closest('select') ?? el;
-    return el.closest(INTERACTIVE) ?? el;
+    return el.closest(interactiveSelector) ?? el;
   }
 
   const deepTarget = (e) => e.composedPath?.()[0] ?? e.target;
@@ -681,6 +706,7 @@
   function setRecording(on, opts) {
     recording = on;
     options = opts ?? options;
+    applyTestIdAttrs(options.testIdAttributes);
     framePathPromise = null;
     pointer = null;
     pointerActive = false;

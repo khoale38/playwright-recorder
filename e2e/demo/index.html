@@ -37,6 +37,10 @@
     </section>
 
     <section>
+      <div testcaseId="summary-card"><span>Total: 3 items</span> <button type="button" testcaseId="refresh-summary">Refresh</button></div>
+    </section>
+
+    <section>
       <button type="button" id="showBanner">Show banner</button>
       <div id="banner" hidden>Changes saved <button type="button" id="closeBanner">Dismiss</button></div>
     </section>
@@ -77,6 +81,10 @@
       });
 
       document.getElementById('payFrame').src = `${location.protocol}//localhost:${location.port}/frame.html`;
+
+      document.querySelector('[testcaseId="refresh-summary"]').addEventListener('click', () => {
+        document.querySelector('[testcaseId="summary-card"] span').textContent = 'Total: 4 items';
+      });
 
       const banner = document.getElementById('banner');
       document.getElementById('showBanner').addEventListener('click', () => (banner.hidden = false));

@@ -156,7 +156,7 @@ function stepLines(step, i, ctx) {
     case 'drag':
       return [`await ${loc}.dragTo(${ctx.loc(step.target, i, step.frame)});`];
     case 'assertText':
-      if (step.locator.startsWith('getByText(')) return [`await expect(${loc}).toBeVisible();`];
+      if (/(^|\.)getByText\([^)]*\)$/.test(step.locator)) return [`await expect(${loc}).toBeVisible();`];
       return [`await expect(${loc}).toHaveText(${ctx.text(step.value, i)});`];
     case 'assertValue':
       return [`await expect(${loc}).toHaveValue(${step.sensitive ? SECRET : ctx.text(step.value, i)});`];
