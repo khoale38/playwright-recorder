@@ -10,10 +10,10 @@ export function appendStep(steps, step) {
 
   switch (step.action) {
     case 'fill': {
-      if (last?.action === 'fill' && sameTarget(last, step)) out.pop();
       const isPlainClick = (s) =>
         (s?.action === 'click' || s?.action === 'dblclick') && sameTarget(s, step) && !s.modifiers?.length && !s.button;
       while (isPlainClick(out.at(-1))) out.pop();
+      if (out.at(-1)?.action === 'fill' && sameTarget(out.at(-1), step)) out.pop();
       break;
     }
     case 'dblclick':
