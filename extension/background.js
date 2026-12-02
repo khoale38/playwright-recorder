@@ -1,6 +1,6 @@
 import { appendStep } from './codegen.js';
 
-const DEFAULT_OPTIONS = { video: true, hover: true, mousePath: false, testName: 'recorded flow' };
+const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow' };
 
 let queue = Promise.resolve();
 function mutateSteps(fn) {
@@ -19,8 +19,9 @@ async function getRec() {
 }
 
 async function getOptions() {
-  const { options } = await chrome.storage.local.get('options');
-  return { ...DEFAULT_OPTIONS, ...options };
+  const [{ options }, commands] = await Promise.all([chrome.storage.local.get('options'), chrome.commands.getAll()]);
+  const shortcuts = Object.fromEntries(commands.map((c) => [c.name, c.shortcut]));
+  return { ...DEFAULT_OPTIONS, ...options, shortcuts };
 }
 
 async function ensureContentScript(tabId) {
@@ -154,8 +155,14 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
-  if (command !== 'toggle-recording') return;
   const rec = await getRec();
+  if (command === 'assert-visible' || command === 'assert-hidden') {
+    if (!rec.recording) return;
+    const kind = command === 'assert-hidden' ? 'hidden' : 'visible';
+    chrome.tabs.sendMessage(rec.tabId, { type: 'assert', kind }).catch(() => {});
+    return;
+  }
+  if (command !== 'toggle-recording') return;
   try {
     if (rec.recording) await stopRecording();
     else if (tab?.id) await startRecording({ tabId: tab.id });

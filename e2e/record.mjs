@@ -67,7 +67,6 @@ export async function exportRecording(context, outDir = tenantDir) {
       testName,
       viewport: rec?.viewport,
       startUrl: rec?.startUrl,
-      mousePath: !!options.mousePath,
       dynamic: options.dynamic ?? true,
       uniqueText: !!options.uniqueText,
     }),

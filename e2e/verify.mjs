@@ -1,6 +1,6 @@
 import { chromium } from '@playwright/test';
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,7 @@ try {
   const send = (msg) => ctl.evaluate((m) => chrome.runtime.sendMessage(m), msg);
   const tabId = await ctl.evaluate(async (url) => (await chrome.tabs.query({ url }))[0].id, `${base}/index.html`);
 
+  console.log('shortcuts:', await ctl.evaluate(async () => (await chrome.commands.getAll()).map((c) => `${c.name}=${c.shortcut}`).join(', ')));
   console.log('start:', await send({ type: 'start', tabId }));
   await page.bringToFront();
   const pause = () => page.waitForTimeout(150);
@@ -54,6 +55,13 @@ try {
   await page.click('#itemName'); await page.keyboard.type('Report Q4'); await pause();
   await page.click('#addItem'); await pause();
   await page.click('#items li', { modifiers: ['Alt'] }); await pause();
+
+  const shortcut = (kind) => ctl.evaluate(([t, k]) => chrome.tabs.sendMessage(t, { type: 'assert', kind: k }), [tabId, kind]);
+  await page.click('#showBanner'); await pause();
+  await page.hover('#banner', { position: { x: 3, y: 3 } }); await pause();
+  await shortcut('visible'); await pause();
+  await shortcut('hidden'); await pause();
+  await page.click('#closeBanner'); await page.waitForTimeout(400);
 
   await page.hover('#account-menu > button'); await page.waitForTimeout(900);
   await page.click('text=Settings'); await pause();
@@ -74,11 +82,11 @@ try {
   const popupCode = await ctl.textContent('#code');
 
   const outDir = path.join(here, 'generated');
+  await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });
   await writeFile(path.join(outDir, 'steps.json'), JSON.stringify(steps, null, 2));
   await writeFile(path.join(outDir, 'recorded.spec.ts'), popupCode);
   const variants = {
-    'mouse-path': { mousePath: true },
     'unique-text': { uniqueText: true },
     static: { dynamic: false },
   };

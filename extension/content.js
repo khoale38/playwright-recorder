@@ -204,7 +204,8 @@
     if (title) out.push({ code: `getByTitle(${q(title)})`, match: (root) => matchByAttr(root, 'title', title) });
 
     const text = norm(el.textContent);
-    if (text && text.length <= 80 && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
+    const wrapsControls = el.querySelector('button, a[href], input, select, textarea, [role=button], [role=link]');
+    if (text && text.length <= 80 && !wrapsControls && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
       out.push({ code: `getByText(${q(text)}, { exact: true })`, match: (root) => matchByText(root, text) });
     }
 
@@ -310,20 +311,14 @@
   const modifiersOf = (e) => ['Control', 'Meta', 'Shift'].filter((m) => e.getModifierState(m));
 
 
-  let path = [];
-  let lastSample = 0;
-
-  function takePath() {
-    const p = path;
-    path = [];
-    if (p.length <= 8) return p;
-    const step = (p.length - 1) / 7;
-    return Array.from({ length: 8 }, (_, i) => p[Math.round(i * step)]);
-  }
+  let pointer = null;
+  const pendingHidden = new Map();
+  let hiddenWatch = null;
 
   let mutationCount = 0;
   new MutationObserver((muts) => {
     for (const m of muts) mutationCount += m.type === 'childList' ? m.addedNodes.length : 1;
+    if (pendingHidden.size) checkPendingHidden();
   }).observe(document, {
     childList: true, subtree: true, attributes: true,
     attributeFilter: ['style', 'class', 'hidden', 'aria-expanded', 'open'],
@@ -345,7 +340,7 @@
       const r = el.getBoundingClientRect();
       if (r.width * r.height > innerWidth * innerHeight * 0.4) return;
       const locator = locatorFor(el);
-      if (locator !== lastHoverLocator) send({ action: 'hover', locator, path: takePath() });
+      if (locator !== lastHoverLocator) send({ action: 'hover', locator });
     }, 600);
   }
 
@@ -372,13 +367,14 @@
         .badge{position:fixed;top:8px;right:8px;font:600 12px/1 system-ui,sans-serif;color:#fff;
           background:rgba(217,48,37,.92);padding:6px 10px;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
         .badge span{font-weight:400;opacity:.85;margin-left:6px}
+        .pending{position:fixed;outline:2px dashed #e37400;outline-offset:2px;border-radius:2px}
         .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
         @keyframes f{to{opacity:0}}
       </style>
-      <div class="badge">● REC<span>Alt+click to assert</span></div>
+      <div class="badge">● REC<span class="hint"></span></div>
       <div class="cursor"></div>`;
     (document.documentElement || document).appendChild(host);
-    overlay = { host, root, cursor: root.querySelector('.cursor') };
+    overlay = { host, root, cursor: root.querySelector('.cursor'), hint: root.querySelector('.hint') };
   }
 
   function unmountOverlay() {
@@ -407,6 +403,84 @@
   }
 
 
+  function updateBadge() {
+    if (!overlay) return;
+    const keys = options.shortcuts ?? {};
+    const parts = [
+      'Alt+click: text',
+      `${keys['assert-visible'] || 'unbound'}: visible`,
+      `${keys['assert-hidden'] || 'unbound'}: hidden`,
+    ];
+    if (pendingHidden.size) parts.push(`waiting for ${pendingHidden.size} to hide`);
+    overlay.hint.textContent = parts.join(' · ');
+  }
+
+  function elementUnderPointer() {
+    if (!pointer) return null;
+    const el = document.elementFromPoint(pointer.x, pointer.y);
+    return el && el !== document.documentElement && el !== document.body ? el : null;
+  }
+
+  function isGone(el) {
+    if (!el.isConnected || isHidden(el)) return true;
+    const r = el.getBoundingClientRect();
+    return r.width === 0 || r.height === 0;
+  }
+
+  function placeMarker(marker, el) {
+    const r = el.getBoundingClientRect();
+    Object.assign(marker.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  }
+
+  function assertVisibleAtPointer() {
+    const el = elementUnderPointer();
+    if (!el) return;
+    send({ action: 'assertVisible', locator: locatorFor(el) });
+    flash(el);
+  }
+
+  function armHiddenAtPointer() {
+    const el = elementUnderPointer();
+    if (!el || !overlay) return;
+    const armed = [...pendingHidden.keys()].find((k) => k === el || k.contains(el));
+    if (armed) {
+      pendingHidden.get(armed).marker.remove();
+      pendingHidden.delete(armed);
+    } else {
+      const marker = document.createElement('div');
+      marker.className = 'pending';
+      placeMarker(marker, el);
+      overlay.root.appendChild(marker);
+      pendingHidden.set(el, { locator: locatorFor(el), marker });
+      hiddenWatch ??= setInterval(checkPendingHidden, 150);
+    }
+    updateBadge();
+  }
+
+  function checkPendingHidden() {
+    for (const [el, pending] of pendingHidden) {
+      if (isGone(el)) {
+        send({ action: 'assertHidden', locator: pending.locator });
+        pending.marker.remove();
+        pendingHidden.delete(el);
+      } else {
+        placeMarker(pending.marker, el);
+      }
+    }
+    if (!pendingHidden.size) {
+      clearInterval(hiddenWatch);
+      hiddenWatch = null;
+    }
+    updateBadge();
+  }
+
+  function clearPendingHidden() {
+    for (const pending of pendingHidden.values()) pending.marker.remove();
+    pendingHidden.clear();
+    clearInterval(hiddenWatch);
+    hiddenWatch = null;
+  }
+
   function recordAssertion(el) {
     const target = isTextEntry(actionTarget(el)) || isCheckable(actionTarget(el)) || actionTarget(el).tagName === 'SELECT'
       ? actionTarget(el)
@@ -434,12 +508,7 @@
         overlay.cursor.style.left = `${e.clientX}px`;
         overlay.cursor.style.top = `${e.clientY}px`;
       }
-      const now = performance.now();
-      if (now - lastSample >= 40) {
-        path.push({ x: Math.round(e.clientX), y: Math.round(e.clientY) });
-        if (path.length > 300) path.shift();
-        lastSample = now;
-      }
+      pointer = { x: e.clientX, y: e.clientY };
       trackHover(e);
     },
 
@@ -474,9 +543,6 @@
         action: 'drag',
         locator: start.locator,
         target: locatorFor(targetEl),
-        from: { x: Math.round(start.x), y: Math.round(start.y) },
-        to: { x: Math.round(e.clientX), y: Math.round(e.clientY) },
-        path: takePath(),
       });
       suppressClickUntil = performance.now() + 150;
     },
@@ -502,8 +568,6 @@
         action: 'click',
         locator: locatorFor(target),
         modifiers: modifiersOf(e),
-        point: { x: Math.round(e.clientX), y: Math.round(e.clientY) },
-        path: takePath(),
       });
     },
 
@@ -511,12 +575,12 @@
       if (e.altKey) return;
       const target = actionTarget(deepTarget(e));
       if (isCheckable(target) || target.tagName === 'SELECT') return;
-      send({ action: 'dblclick', locator: locatorFor(target), path: takePath() });
+      send({ action: 'dblclick', locator: locatorFor(target) });
     },
 
     contextmenu(e) {
       if (e.altKey) return;
-      send({ action: 'click', button: 'right', locator: locatorFor(actionTarget(deepTarget(e))), path: takePath() });
+      send({ action: 'click', button: 'right', locator: locatorFor(actionTarget(deepTarget(e))) });
     },
 
     input(e) {
@@ -570,17 +634,22 @@
   function setRecording(on, opts) {
     recording = on;
     options = opts ?? options;
-    path = [];
+    pointer = null;
+    clearPendingHidden();
     down = null;
     lastHoverLocator = null;
     clearTimeout(hoverTimer);
     if (on) mountOverlay();
     else unmountOverlay();
+    updateBadge();
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'ping') sendResponse({ ok: true });
-    else if (msg.type === 'get-viewport') sendResponse({ viewport: { width: innerWidth, height: innerHeight } });
+    else if (msg.type === 'assert') {
+      if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
+      sendResponse({ ok: true });
+    } else if (msg.type === 'get-viewport') sendResponse({ viewport: { width: innerWidth, height: innerHeight } });
     else if (msg.type === 'recording') {
       setRecording(msg.on, msg.options);
       sendResponse({ ok: true });

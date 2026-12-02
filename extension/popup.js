@@ -2,7 +2,7 @@ import { generateTest } from './codegen.js';
 import { loadVideo, deleteVideo } from './videoStore.js';
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_OPTIONS = { video: true, hover: true, mousePath: false, dynamic: true, uniqueText: false, testName: 'recorded flow' };
+const DEFAULT_OPTIONS = { video: true, hover: true, dynamic: true, uniqueText: false, testName: 'recorded flow' };
 
 let options = { ...DEFAULT_OPTIONS };
 let state = { rec: { recording: false }, steps: [] };
@@ -29,7 +29,6 @@ function render() {
         testName: options.testName,
         viewport: state.rec?.viewport,
         startUrl: state.rec?.startUrl,
-        mousePath: options.mousePath,
         dynamic: options.dynamic,
         uniqueText: options.uniqueText,
       })
@@ -49,7 +48,6 @@ async function saveOptions() {
     testName: $('testName').value.trim() || DEFAULT_OPTIONS.testName,
     video: $('optVideo').checked,
     hover: $('optHover').checked,
-    mousePath: $('optMousePath').checked,
     dynamic: $('optDynamic').checked,
     uniqueText: $('optUnique').checked,
   };
@@ -100,11 +98,10 @@ async function init() {
   $('testName').value = options.testName;
   $('optVideo').checked = options.video;
   $('optHover').checked = options.hover;
-  $('optMousePath').checked = options.mousePath;
   $('optDynamic').checked = options.dynamic;
   $('optUnique').checked = options.uniqueText;
 
-  for (const id of ['testName', 'optVideo', 'optHover', 'optMousePath', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
+  for (const id of ['testName', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
   $('copy').addEventListener('click', async () => {
@@ -131,6 +128,15 @@ async function init() {
     if (changes.steps) state.steps = changes.steps.newValue ?? [];
     render();
     if (changes.rec) refreshVideoButton();
+  });
+
+  const keyIds = { 'assert-visible': 'keyVisible', 'assert-hidden': 'keyHidden', 'toggle-recording': 'keyToggle' };
+  for (const c of await chrome.commands.getAll()) {
+    if (keyIds[c.name]) $(keyIds[c.name]).textContent = c.shortcut || '(unbound)';
+  }
+  $('shortcuts').addEventListener('click', (e) => {
+    e.preventDefault();
+    chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
   });
 
   render();

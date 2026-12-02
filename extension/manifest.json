@@ -20,18 +20,38 @@
     "webNavigation",
     "downloads"
   ],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     }
   ],
   "commands": {
     "toggle-recording": {
-      "suggested_key": { "default": "Alt+Shift+R" },
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
       "description": "Start / stop recording (without video)"
+    },
+    "assert-visible": {
+      "suggested_key": {
+        "default": "Alt+Shift+V"
+      },
+      "description": "Assert the element under the cursor is visible"
+    },
+    "assert-hidden": {
+      "suggested_key": {
+        "default": "Alt+Shift+H"
+      },
+      "description": "Assert the element under the cursor disappears (recorded when it hides)"
     }
   }
 }

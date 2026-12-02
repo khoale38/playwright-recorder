@@ -37,6 +37,11 @@
     </section>
 
     <section>
+      <button type="button" id="showBanner">Show banner</button>
+      <div id="banner" hidden>Changes saved <button type="button" id="closeBanner">Dismiss</button></div>
+    </section>
+
+    <section>
       <div class="menu" id="account-menu">
         <button type="button">Account</button>
         <ul><li><a href="#settings" onclick="out2.textContent = 'Settings opened'">Settings</a></li></ul>
@@ -66,6 +71,10 @@
         li.textContent = document.getElementById('itemName').value;
         document.getElementById('items').appendChild(li);
       });
+
+      const banner = document.getElementById('banner');
+      document.getElementById('showBanner').addEventListener('click', () => (banner.hidden = false));
+      document.getElementById('closeBanner').addEventListener('click', () => (banner.hidden = true));
 
       const menu = document.getElementById('account-menu');
       menu.addEventListener('mouseenter', () => setTimeout(() => menu.classList.add('open'), 50));

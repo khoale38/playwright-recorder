@@ -18,7 +18,6 @@ export function appendStep(steps, step) {
     case 'click':
       if (last?.action === 'hover' && sameTarget(last, step)) {
         out.pop();
-        step = { ...step, path: [...(last.path ?? []), ...(step.path ?? [])] };
       }
       break;
     case 'hover':
@@ -112,12 +111,6 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
   };
 }
 
-function mouseMoves(path) {
-  if (!path?.length) return [];
-  const pts = path.map((p) => `[${p.x}, ${p.y}]`).join(', ');
-  return [`for (const [x, y] of [${pts}]) await page.mouse.move(x, y, { steps: 3 });`];
-}
-
 function clickOptions(step) {
   const opts = [];
   if (step.button && step.button !== 'left') opts.push(`button: ${q(step.button)}`);
@@ -127,9 +120,8 @@ function clickOptions(step) {
 
 const SECRET = "process.env.E2E_PASSWORD ?? ''";
 
-function stepLines(step, i, ctx, { mousePath }) {
+function stepLines(step, i, ctx) {
   const loc = ctx.loc(step.locator, i);
-  const moves = mousePath ? mouseMoves(step.path) : [];
 
   switch (step.action) {
     case 'goto':
@@ -137,11 +129,11 @@ function stepLines(step, i, ctx, { mousePath }) {
     case 'reload':
       return ['await page.reload();'];
     case 'click':
-      return [...moves, `await ${loc}.click(${clickOptions(step)});`];
+      return [`await ${loc}.click(${clickOptions(step)});`];
     case 'dblclick':
-      return [...moves, `await ${loc}.dblclick();`];
+      return [`await ${loc}.dblclick();`];
     case 'hover':
-      return [...moves, `await ${loc}.hover();`];
+      return [`await ${loc}.hover();`];
     case 'fill':
       return [`await ${loc}.fill(${step.sensitive ? SECRET : ctx.input(step, i)});`];
     case 'press':
@@ -157,15 +149,6 @@ function stepLines(step, i, ctx, { mousePath }) {
     case 'upload':
       return [`await ${loc}.setInputFiles([${step.value.map(q).join(', ')}]); // TODO: point these at real fixture files`];
     case 'drag':
-      if (mousePath && step.from && step.to) {
-        return [
-          `await page.mouse.move(${step.from.x}, ${step.from.y});`,
-          'await page.mouse.down();',
-          ...mouseMoves(step.path),
-          `await page.mouse.move(${step.to.x}, ${step.to.y}, { steps: 10 });`,
-          'await page.mouse.up();',
-        ];
-      }
       return [`await ${loc}.dragTo(${ctx.loc(step.target, i)});`];
     case 'assertText':
       if (step.locator.startsWith('getByText(')) return [`await expect(${loc}).toBeVisible();`];
@@ -176,6 +159,8 @@ function stepLines(step, i, ctx, { mousePath }) {
       return [`await expect(${loc}).${step.value ? '' : 'not.'}toBeChecked();`];
     case 'assertVisible':
       return [`await expect(${loc}).toBeVisible();`];
+    case 'assertHidden':
+      return [`await expect(${loc}).toBeHidden();`];
     default:
       return [`// unsupported step: ${JSON.stringify(step)}`];
   }
@@ -183,7 +168,7 @@ function stepLines(step, i, ctx, { mousePath }) {
 
 export function generateTest(
   steps,
-  { testName = 'recorded flow', viewport, mousePath = false, dynamic = true, uniqueText = false, startUrl } = {},
+  { testName = 'recorded flow', viewport, dynamic = true, uniqueText = false, startUrl } = {},
 ) {
   const ctx = makeContext(steps, { dynamic, uniqueText, startUrl: startUrl ?? steps.find((s) => s.action === 'goto')?.url });
   const usesExpect = steps.some((s) => s.action.startsWith('assert'));
@@ -205,7 +190,7 @@ export function generateTest(
 
   lines.push(`test(${q(testName)}, async ({ page }) => {`);
   steps.forEach((step, i) => {
-    for (const line of stepLines(step, i, ctx, { mousePath })) lines.push(`  ${line}`);
+    for (const line of stepLines(step, i, ctx)) lines.push(`  ${line}`);
   });
   lines.push('});', '');
   return lines.join('\n');

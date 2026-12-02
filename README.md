@@ -12,10 +12,13 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
 
 1. Open the page you want to test (http/https).
 2. Click the extension → **Start recording**. A red `● REC` badge and a cursor highlight appear on the page.
-3. Interact normally. **Alt+click** any element to add an assertion instead of clicking it.
+3. Interact normally. To add assertions, point at an element and:
+   - **Alt+click**: assert its text or value, instead of clicking it.
+   - **Alt+Shift+V**: assert it's visible (`toBeVisible()`).
+   - **Alt+Shift+H**: assert it disappears (`toBeHidden()`). The element gets a dashed orange outline, and the step is recorded at the moment it hides, so it lands after the click that hid it. Press again on the same element to cancel.
 4. Open the popup → **Stop**. Copy or download the `.spec.ts`, and download the `.webm` video.
 
-`Alt+Shift+R` toggles recording without video.
+`Alt+Shift+R` toggles recording without video. You can rebind all shortcuts at `chrome://extensions/shortcuts`; the popup has a link.
 
 ## What gets recorded
 
@@ -31,6 +34,7 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
 | Mouse dwell that changes the DOM (menus, tooltips) | `locator.hover()` |
 | Drag and drop (HTML5 or mouse-based) | `source.dragTo(target)` |
 | Alt+click | `toHaveText`, `toHaveValue`, `toBeChecked`, `toBeVisible` |
+| Alt+Shift+V / Alt+Shift+H on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
 
 ### Dynamic tests
@@ -65,13 +69,13 @@ test('recorded flow', async ({ page }) => {
 BASE_URL=https://other-tenant.example.com E2E_DATA='{"itemName":"Smoke job"}' npx playwright test
 ```
 
-### Mouse tracker
+### Pointer handling
 
-The content script samples the cursor every ~40ms. It's used to:
+Tests never contain raw mouse coordinates. The cursor position is only used to:
 
 - **Detect hovers.** If the pointer rests on an element for 600ms and the DOM changes, a `hover()` step is added (dropped automatically if the next step clicks the same element).
 - **Detect drags.** Mouse down → move >12px → release on a different element.
-- **Replay the real path (optional).** With **Replay raw mouse path** checked, each action is preceded by the recorded `page.mouse.move(...)` points, and drags are replayed as `mouse.down → moves → mouse.up`. The test pins the recorded viewport via `test.use({ viewport })` so the coordinates line up.
+- **Pick the element** for the visible/hidden shortcuts.
 - **Show the cursor in the video.** A cursor dot and click ripples are drawn in a closed shadow root so the recording shows exactly what was clicked.
 
 ### Locator strategy
@@ -94,7 +98,7 @@ popup.js ──start(tabId, streamId)──▶ background.js (service worker)
    └─ codegen.js renders the spec        │  └─ webNavigation → goto / reload steps
                                          ▼
                            content.js (every page in the recorded tab)
-                           events + mouse tracker + overlay → step messages
+                           events + pointer + overlay → step messages
 ```
 
 - Steps live in `chrome.storage.session`, so recording survives page navigations and service-worker restarts.
@@ -118,7 +122,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 
 ## Verify
 
-`e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
+`e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
 cd e2e && npm install && npx playwright install chromium && npm run verify
