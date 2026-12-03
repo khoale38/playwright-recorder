@@ -1085,7 +1085,7 @@
     },
   };
 
-  function showResult(code) {
+  function showResult(code, stepCount, testName) {
     document.querySelector('pw-recorder-result')?.remove();
     const host = document.createElement('pw-recorder-result');
     host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;';
@@ -1099,10 +1099,11 @@
         pre{margin:0;padding:10px 12px;max-height:50vh;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre}
       </style>
       <div class="panel" role="dialog" aria-label="Generated Playwright test">
-        <header><b>Generated Playwright test</b><span><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
+        <header><b></b><span><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
         <pre></pre>
       </div>`;
     root.querySelector('pre').textContent = code;
+    root.querySelector('header b').textContent = `${testName || 'Playwright test'} · ${stepCount} step${stepCount === 1 ? '' : 's'}`;
     root.querySelector('.copy').addEventListener('click', async (e) => {
       await navigator.clipboard.writeText(code).catch(() => {});
       e.target.textContent = 'Copied';
@@ -1114,6 +1115,7 @@
   if (isTop) {
     window.addEventListener('keydown', (e) => {
       if (!e.isTrusted || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.code !== 'KeyR') return;
+      if (!chrome.runtime?.id) return retireOrphan();
       swallow(e);
       chrome.runtime.sendMessage({ type: 'page-toggle' }).catch(() => {});
     }, true);
@@ -1172,7 +1174,7 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'ping') sendResponse({ ok: true });
     else if (msg.type === 'show-result') {
-      showResult(msg.code);
+      showResult(msg.code, msg.stepCount, msg.testName);
       sendResponse({ ok: true });
     } else if (msg.type === 'pointer-left') {
       pointerActive = false;
