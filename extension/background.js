@@ -27,7 +27,8 @@ async function getOptions() {
 const CONTENT_SCRIPTS = ['vendor/playwright-injected.js', 'content.js'];
 const WATCHED_FILES = [
   'manifest.json', 'background.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
-  'popup.html', 'popup.css', 'popup.js', 'editor.html', 'editor.css', 'editor.js', 'videoStore.js',
+  'popup.html', 'popup.css', 'popup.js', 'editor.html', 'editor.css', 'editor.js',
+  'library.html', 'library.css', 'library.js', 'videoStore.js',
   'vendor/playwright-injected.js',
 ];
 const isUnpacked = !('update_url' in chrome.runtime.getManifest());
@@ -253,10 +254,60 @@ async function publishReplay(tabId, state) {
   await chrome.tabs.sendMessage(tabId, { type: 'replay-progress', ...state }, { frameId: 0 }).catch(() => {});
 }
 
-async function startReplay(tabId, { from = 0 } = {}) {
+async function getLibrary() {
+  const { library = [] } = await chrome.storage.local.get('library');
+  return library;
+}
+
+async function updateLibraryTest(id, patch) {
+  const library = await getLibrary();
+  await chrome.storage.local.set({ library: library.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+}
+
+async function saveToLibrary({ id, name }) {
+  const [{ steps = [], rec = {}, libraryId }, options] = await Promise.all([
+    chrome.storage.session.get(['steps', 'rec', 'libraryId']),
+    getOptions(),
+  ]);
+  if (!steps.length) throw new Error('Nothing recorded yet');
+  const library = await getLibrary();
+  const targetId = id ?? libraryId;
+  const existing = library.find((t) => t.id === targetId);
+  const now = Date.now();
+  const test = {
+    ...existing,
+    id: existing?.id ?? crypto.randomUUID(),
+    name: name?.trim() || existing?.name || options.testName || 'recorded flow',
+    steps,
+    startUrl: rec.startUrl ?? existing?.startUrl,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  await chrome.storage.local.set({ library: existing ? library.map((t) => (t.id === test.id ? test : t)) : [...library, test] });
+  await chrome.storage.session.set({ libraryId: test.id });
+  return { ok: true, id: test.id, name: test.name, updated: !!existing };
+}
+
+async function runAllSaved(tabId) {
+  const library = await getLibrary();
+  const outcomes = [];
+  await chrome.storage.session.set({ runAll: { running: true, total: library.length, outcomes } });
+  for (const test of library) {
+    const { results } = await startReplay(tabId, { steps: test.steps, libraryId: test.id }).catch((err) => ({
+      results: [{ status: 'failed', note: err.message, index: 0 }],
+    }));
+    const failed = results.find((r) => r.status === 'failed');
+    outcomes.push({ id: test.id, name: test.name, status: failed ? 'failed' : 'passed', note: failed?.note });
+    await chrome.storage.session.set({ runAll: { running: true, total: library.length, outcomes } });
+  }
+  await chrome.storage.session.set({ runAll: { running: false, total: library.length, outcomes } });
+  return outcomes;
+}
+
+async function startReplay(tabId, { from = 0, steps: givenSteps, libraryId } = {}) {
   if (replayRunning) throw new Error('A replay is already running');
   if ((await getRec()).recording) throw new Error('Stop recording before replaying');
-  const { steps = [] } = await chrome.storage.session.get('steps');
+  const steps = givenSteps ?? (await chrome.storage.session.get('steps')).steps ?? [];
   if (!steps.length) throw new Error('Nothing recorded yet');
 
   replayRunning = true;
@@ -294,7 +345,18 @@ async function startReplay(tabId, { from = 0 } = {}) {
     replayRunning = false;
     if (mode === 'cdp') await chrome.debugger.detach({ tabId }).catch(() => {});
     await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: false }).catch(() => {});
-    await publishReplay(tabId, { running: false, mode, results });
+    await publishReplay(tabId, { running: false, mode, results, libraryId });
+    if (libraryId) {
+      const failed = results.find((r) => r.status === 'failed');
+      const passed = results.filter((r) => r.status === 'passed').length;
+      await updateLibraryTest(libraryId, {
+        lastRun: {
+          at: Date.now(),
+          status: failed ? 'failed' : 'passed',
+          summary: failed ? `step ${failed.index + 1}: ${failed.note}` : `${passed} steps passed`,
+        },
+      });
+    }
   }
   return { ok: true, results };
 }
@@ -317,6 +379,7 @@ async function startRecording({ tabId, streamId }) {
     steps: [{ action: 'goto', url: tab.url, t: Date.now() }],
     pointerFrameId: 0,
   });
+  await chrome.storage.session.remove(['libraryId', 'replay']);
 
   if (streamId) {
     await ensureOffscreen();
@@ -386,6 +449,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!tabId) return { ok: false, error: 'No tab to replay in' };
         if (replayRunning) return { ok: false, error: 'A replay is already running' };
         startReplay(tabId, { from: msg.from ?? 0 }).catch((err) => console.warn('[pw-recorder] replay failed', err));
+        return { ok: true };
+      }
+      case 'library-save':
+        return saveToLibrary(msg);
+      case 'library-run': {
+        const test = (await getLibrary()).find((t) => t.id === msg.id);
+        if (!test) return { ok: false, error: 'That saved test no longer exists' };
+        if (replayRunning) return { ok: false, error: 'A replay is already running' };
+        startReplay(msg.tabId, { steps: test.steps, libraryId: test.id }).catch((err) => console.warn('[pw-recorder] replay failed', err));
+        return { ok: true };
+      }
+      case 'library-run-all':
+        if (replayRunning) return { ok: false, error: 'A replay is already running' };
+        runAllSaved(msg.tabId).catch((err) => console.warn('[pw-recorder] run all failed', err));
+        return { ok: true };
+      case 'library-open': {
+        const test = (await getLibrary()).find((t) => t.id === msg.id);
+        if (!test) return { ok: false, error: 'That saved test no longer exists' };
+        if ((await getRec()).recording) return { ok: false, error: 'Stop recording first' };
+        const rec = await getRec();
+        await chrome.storage.session.set({ steps: test.steps, libraryId: test.id, rec: { ...rec, recording: false, startUrl: test.startUrl } });
+        await chrome.storage.session.remove('replay');
+        const url = chrome.runtime.getURL('editor.html');
+        const [existing] = await chrome.tabs.query({ url });
+        if (existing) await chrome.tabs.update(existing.id, { active: true });
+        else await chrome.tabs.create({ url });
         return { ok: true };
       }
       case 'open-editor': {

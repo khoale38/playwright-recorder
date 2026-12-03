@@ -45,6 +45,15 @@ button.primary { background: var(--primary); border-color: var(--primary); color
 button.danger { background: var(--danger); border-color: var(--danger); color: var(--bg); flex: 1; }
 .error { color: var(--danger); margin: 8px 0 0; }
 .hint { color: var(--muted); font-size: 12px; margin: 8px 0; }
+.saved { margin-bottom: 12px; }
+.saved-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; max-height: 150px; overflow: auto; }
+.saved-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.saved-list li:last-child { border-bottom: 0; }
+.saved-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-list .passed { color: #188038; }
+.saved-list .failed { color: var(--danger); }
+.saved-list button { padding: 1px 8px; font-size: 12px; }
+.saved-list .none { display: block; color: var(--muted); }
 .output-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: var(--muted); }
 .output-head div { display: flex; gap: 4px; }
 .output-head button { padding: 3px 8px; font-size: 12px; }

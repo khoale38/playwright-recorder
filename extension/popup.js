@@ -42,7 +42,42 @@ function render() {
     : '// Press "Start recording", then interact with the page.';
   for (const id of ['copy', 'download', 'clear', 'edit']) $(id).disabled = !steps.length;
   $('replay').disabled = !steps.length || recording;
+  $('saveTest').disabled = !steps.length || recording;
   $('optUnique').disabled = !options.dynamic;
+}
+
+function renderSaved(library) {
+  const list = $('savedList');
+  if (!library.length) {
+    const li = document.createElement('li');
+    li.className = 'none';
+    li.textContent = 'Nothing saved yet.';
+    list.replaceChildren(li);
+    return;
+  }
+  list.replaceChildren(...library.map((test) => {
+    const li = document.createElement('li');
+    const icon = document.createElement('span');
+    icon.className = test.lastRun?.status ?? '';
+    icon.textContent = test.lastRun ? (test.lastRun.status === 'passed' ? '✓' : '✗') : '○';
+    icon.title = test.lastRun?.summary ?? 'Never run';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = test.name;
+    name.title = test.name;
+    const run = document.createElement('button');
+    run.textContent = '▶';
+    run.setAttribute('aria-label', `Run ${test.name} in this tab`);
+    run.addEventListener('click', async () => {
+      showError();
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const res = await chrome.runtime.sendMessage({ type: 'library-run', id: test.id, tabId: tab?.id });
+      if (!res?.ok) showError(res?.error ?? 'Could not run the test');
+      else window.close();
+    });
+    li.append(icon, name, run);
+    return li;
+  }));
 }
 
 async function refreshVideoButton() {
@@ -114,6 +149,21 @@ async function init() {
   for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
+  $('saveTest').addEventListener('click', async () => {
+    showError();
+    const res = await chrome.runtime.sendMessage({ type: 'library-save', name: options.testName });
+    if (!res?.ok) return showError(res?.error ?? 'Could not save');
+    $('saveTest').textContent = res.updated ? 'Updated ✓' : 'Saved ✓';
+    setTimeout(() => ($('saveTest').textContent = '💾 Save test'), 1500);
+  });
+  $('openLibrary').addEventListener('click', async () => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('library.html') });
+    window.close();
+  });
+  renderSaved((await chrome.storage.local.get('library')).library ?? []);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.library) renderSaved(changes.library.newValue ?? []);
+  });
   $('edit').addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'open-editor' });
     window.close();

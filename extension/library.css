@@ -1,0 +1,17 @@
+.tests { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; max-width: 980px; }
+.test { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.test.running { background: var(--running); }
+.test-head { display: grid; grid-template-columns: 20px minmax(160px, 1fr) auto; gap: 10px; align-items: center; }
+.test-head .icon { text-align: center; color: var(--muted); }
+.test.passed .icon { color: var(--pass); }
+.test.failed .icon, .test.failed .last { color: var(--fail); }
+.name { font-weight: 600; width: 100%; border-color: transparent; padding: 3px 6px; }
+.name:hover, .name:focus { border-color: var(--border); }
+.test-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.meta { margin: 4px 0 0 30px; color: var(--muted); font-size: 12px; }
+.last { display: block; }
+.inputs { margin: 10px 0 2px 30px; padding: 10px; background: var(--panel); border-radius: 6px; display: grid; gap: 8px; }
+.inputs label { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }
+.inputs input { color: var(--fg); max-width: 420px; }
+.inputs .input-buttons { display: flex; gap: 6px; }
+.inputs .none { color: var(--muted); font-size: 12px; }

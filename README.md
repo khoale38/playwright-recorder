@@ -38,6 +38,15 @@ The visible/hidden shortcuts have **no default keys**. Bind your own at `chrome:
 | Visible / hidden shortcut on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
 
+### Saved tests: recheck on the go
+
+Keep recordings as named tests that survive browser restarts (stored in `chrome.storage.local`), and re-run them whenever you want.
+
+- **Save:** use **💾 Save** in the results panel, **💾 Save test** in the popup, or **💾 Save to library** in the step editor. A test opened from the library is updated in place; a new recording becomes a new test.
+- **Re-run from the popup:** the **Saved tests** list puts ▶ next to each test, which runs it in the current tab using in-browser replay. Each shows its last result (✓ / ✗).
+- **Library page:** click **All…** in the popup. Rename tests, **▶ Run** or **▶ Run all** in a tab you choose, **✎ Open in editor**, download `.spec.ts`, or delete (click 🗑 twice).
+- **Inputs:** a test's **Inputs** lists every value it types or selects, labelled by field. Change one and **Save & run**. Later steps that used the old value change with it, including expected text and text-based locators. For example, changing the email from `a@b.co` to `qa@example.com` also updates the `Signed in as …` assertion. Values are swapped as whole words, with the right escaping for the locator, the selector and the text.
+
 ### Step editor
 
 Open it with **Edit steps** in the popup or **✎ Edit** in the results panel. It's a full tab listing every recorded step, with the generated test beside it.
@@ -216,7 +225,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay suite, then the step editor suite
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, saved tests
 ```
 
 ## Limitations

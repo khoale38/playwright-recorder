@@ -299,6 +299,7 @@ function render() {
   $('groups').replaceChildren(...[...new Set(steps.map((s) => s.group).filter(Boolean))].map((g) => new Option(g)));
   $('undo').disabled = !history.length || locked();
   $('replayAll').disabled = !steps.length || locked();
+  $('saveLibrary').disabled = !steps.length || locked();
 
   $('notice').hidden = !locked();
   $('notice').textContent = rec.recording
@@ -385,6 +386,16 @@ async function init() {
   });
   $('replayAll').addEventListener('click', () => startReplay(0));
   $('undo').addEventListener('click', undo);
+  $('saveLibrary').addEventListener('click', async () => {
+    const res = await chrome.runtime.sendMessage({ type: 'library-save', name: $('testName').value });
+    if (!res?.ok) {
+      $('notice').hidden = false;
+      $('notice').textContent = res?.error ?? 'Could not save';
+      return;
+    }
+    $('saveLibrary').textContent = res.updated ? 'Updated ✓' : 'Saved ✓';
+    setTimeout(() => ($('saveLibrary').textContent = '💾 Save to library'), 1500);
+  });
   $('target').addEventListener('focus', refreshTargets);
   $('copy').addEventListener('click', async () => {
     await navigator.clipboard.writeText($('code').textContent);
