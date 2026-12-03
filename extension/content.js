@@ -463,11 +463,14 @@
 
   const deepTarget = (e) => normalizeTarget(e.composedPath?.()[0] ?? e.target);
 
-  function isBlankClick(el, locator) {
-    if (el.matches(interactiveSelector)) return false;
-    const ownText = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
-    return !ownText && /^locator\('(?![#\[])/.test(locator);
+  function isBlankClick(el) {
+    if (el.matches(interactiveSelector) || testIdOf(el)) return false;
+    if (getComputedStyle(el).cursor === 'pointer') return false;
+    return ![...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
   }
+
+  const opensSomething = (el) =>
+    el.matches(interactiveSelector) || !!el.closest('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded]');
 
   const isTextEntry = (el) =>
     (el.tagName === 'INPUT' && TEXT_INPUT_TYPES.has((el.type || '').toLowerCase())) ||
@@ -516,6 +519,7 @@
     const before = mutationCount;
     hoverTimer = setTimeout(() => {
       if (!recording || mutationCount === before || el === document.body || el === document.documentElement || isGone(el)) return;
+      if (!opensSomething(el)) return;
       const r = el.getBoundingClientRect();
       if (r.width * r.height > innerWidth * innerHeight * 0.4) return;
       const locator = locatorFor(el);
@@ -525,6 +529,7 @@
 
   let down = null;
   let suppressClickUntil = 0;
+  let lastLabelClick = null;
 
 
   let overlay = null;
@@ -786,8 +791,14 @@
       if (e.detail === 0) return;
       clearTimeout(hoverTimer);
       hoverEl = target;
+      if (isBlankClick(target)) return;
+      const now = performance.now();
+      if (target.tagName === 'LABEL') {
+        lastLabelClick = { control: target.control, at: now };
+      } else if (lastLabelClick?.control === target && now - lastLabelClick.at < 100) {
+        return;
+      }
       const locator = locatorFor(target);
-      if (isBlankClick(target, locator)) return;
       ripple(e.clientX, e.clientY);
       send({ action: 'click', locator, modifiers: modifiersOf(e) });
     },

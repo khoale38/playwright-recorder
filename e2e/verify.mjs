@@ -83,6 +83,8 @@ try {
   await page.locator('x-page .status').click({ modifiers: ['Alt'] }); await pause();
   await page.locator('x-page x-heading').click({ modifiers: ['Alt'] }); await pause();
   await page.mouse.click(990, 990); await pause();
+  await page.locator('#login').click({ position: { x: 900, y: 5 } }); await pause();
+  await page.getByText('Item name').click(); await pause();
 
   await page.hover('#account-menu > button'); await page.waitForTimeout(900);
   await page.click('text=Settings'); await pause();
@@ -124,7 +126,9 @@ try {
     'shadow textbox by role': popupCode.includes("getByRole('textbox', { name: 'Note' })"),
     'shadow heading text': popupCode.includes('Shadow jobs'),
     'no dblclick from triple-click': !popupCode.includes('dblclick'),
-    'no blank-space click': !/locator\('(html|body)/.test(popupCode),
+    'no blank-space click': !/locator\('(html|body|#login)/.test(popupCode) && !popupCode.includes("getByText('Email"),
+    'only the menu hover': (popupCode.match(/\.hover\(\)/g) ?? []).length === 1,
+    'label click recorded once': (popupCode.match(/name: 'Item name' }\)\.click\(|getByText\('Item name'\)\.click\(/g) ?? []).length === 1,
   };
   console.log(expectations);
   if (Object.values(expectations).includes(false)) throw new Error('Recorder expectations failed');
