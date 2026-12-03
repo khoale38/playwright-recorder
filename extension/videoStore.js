@@ -1,6 +1,5 @@
 const DB_NAME = 'pw-recorder';
 const STORE = 'videos';
-const KEY = 'latest';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -25,6 +24,7 @@ async function tx(mode, fn) {
   }
 }
 
-export const saveVideo = (blob) => tx('readwrite', (s) => s.put(blob, KEY));
-export const loadVideo = () => tx('readonly', (s) => s.get(KEY));
-export const deleteVideo = () => tx('readwrite', (s) => s.delete(KEY));
+export const saveVideo = (id, blob) => tx('readwrite', (s) => s.put(blob, id));
+export const loadVideo = (id) => tx('readonly', (s) => s.get(id));
+export const deleteVideo = (id) => tx('readwrite', (s) => s.delete(id));
+export const clearVideos = () => tx('readwrite', (s) => s.clear());

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "verify": "node verify.mjs && node verify-editor.mjs && node verify-recheck.mjs",
+    "verify": "node verify.mjs && node verify-editor.mjs && node verify-recheck.mjs && node verify-dashboard.mjs",
     "record": "node record.mjs",
     "replay": "playwright test -c playwright.tenant.config.mjs",
     "vendor": "node ../scripts/vendor-playwright.mjs"

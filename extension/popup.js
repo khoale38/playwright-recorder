@@ -1,5 +1,5 @@
 import { generateTest, primaryTestIdAttribute } from './codegen.js';
-import { loadVideo, deleteVideo } from './videoStore.js';
+import { loadVideo } from './videoStore.js';
 
 const $ = (id) => document.getElementById(id);
 const DEFAULT_OPTIONS = {
@@ -46,7 +46,7 @@ function render() {
 }
 
 async function refreshVideoButton() {
-  const blob = await loadVideo().catch(() => null);
+  const blob = state.rec?.id ? await loadVideo(state.rec.id).catch(() => null) : null;
   $('video').hidden = !blob || state.rec?.recording;
   if (blob) $('video').textContent = `.webm (${(blob.size / 1e6).toFixed(1)} MB)`;
 }
@@ -78,7 +78,6 @@ async function start() {
     if (!tab?.id) throw new Error('No active tab');
     let streamId;
     if (options.video) {
-      await deleteVideo().catch(() => {});
       streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
     }
     const res = await chrome.runtime.sendMessage({ type: 'start', tabId: tab.id, streamId });
@@ -114,6 +113,13 @@ async function init() {
   for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
+  $('dashboard').addEventListener('click', async () => {
+    const url = chrome.runtime.getURL('dashboard.html');
+    const [existing] = await chrome.tabs.query({ url });
+    if (existing) await chrome.tabs.update(existing.id, { active: true });
+    else await chrome.tabs.create({ url });
+    window.close();
+  });
   $('edit').addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'open-editor' });
     window.close();
@@ -134,12 +140,11 @@ async function init() {
     downloadBlob(new Blob([$('code').textContent], { type: 'text/plain' }), `${slug(options.testName)}.spec.ts`),
   );
   $('video').addEventListener('click', async () => {
-    const blob = await loadVideo();
+    const blob = state.rec?.id && (await loadVideo(state.rec.id));
     if (blob) downloadBlob(blob, `${slug(options.testName)}.webm`);
   });
   $('clear').addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'clear' });
-    await deleteVideo().catch(() => {});
     await refreshVideoButton();
   });
 

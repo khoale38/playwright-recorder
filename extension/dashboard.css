@@ -1,0 +1,64 @@
+:root {
+  --bg: #fff;
+  --fg: #1f1f1f;
+  --muted: #5f6368;
+  --border: #dadce0;
+  --panel: #f6f8fa;
+  --primary: #1a73e8;
+  --warn: #b06000;
+  --fail: #d93025;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #202124;
+    --fg: #e8eaed;
+    --muted: #9aa0a6;
+    --border: #3c4043;
+    --panel: #171717;
+    --primary: #8ab4f8;
+    --warn: #fdd663;
+    --fail: #f28b82;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  padding: 16px;
+  max-width: 1000px;
+  font: 13px/1.45 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+}
+button, input { font: inherit; color: inherit; }
+button {
+  padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent;
+}
+button:hover:not(:disabled) { border-color: var(--primary); }
+button:disabled { opacity: .45; cursor: default; }
+button.danger { color: var(--fail); }
+button.danger.confirm { background: var(--fail); color: #fff; border-color: var(--fail); }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.top h1 { margin: 0; font-size: 18px; }
+#search {
+  flex: 1; min-width: 200px; padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}
+.muted { color: var(--muted); }
+.empty { color: var(--muted); padding: 32px 0; text-align: center; }
+#list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.rec { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.rec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.rec-name { font-weight: 600; font-size: 14px; }
+.rec-page { color: var(--muted); overflow-wrap: anywhere; }
+.rec-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 8px; color: var(--muted); }
+.rec-meta .warn { color: var(--warn); }
+.rec-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.code { margin-top: 10px; }
+.code pre {
+  margin: 0; padding: 10px; max-height: 420px; overflow: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
+}
+.code .rec-actions { margin-top: 6px; }

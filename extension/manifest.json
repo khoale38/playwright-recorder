@@ -15,6 +15,7 @@
     "activeTab",
     "scripting",
     "storage",
+    "unlimitedStorage",
     "tabCapture",
     "offscreen",
     "webNavigation",

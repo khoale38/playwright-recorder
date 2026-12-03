@@ -19,6 +19,7 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
    - **Your "hidden" shortcut**: assert it disappears (`toBeHidden()`). The element gets a dashed orange outline, and the step is recorded at the moment it hides, so it lands after the click that hid it. Press again on the same element to cancel.
    - **Your "recheck" shortcut**: check that every field you typed into still holds what you typed (see [Recheck typed values](#recheck-typed-values)).
 4. Open the popup → **Stop**. Copy or download the `.spec.ts`, and download the `.webm` video.
+5. Every stopped recording is kept. Open **Dashboard** in the popup to find it again later.
 
 The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at `chrome://extensions/shortcuts` (the popup links there, and the REC badge shows your current keys). `Alt+Shift+R` toggles recording without video and can be rebound there too.
 
@@ -38,6 +39,17 @@ The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at 
 | Alt+click | `toHaveText`, `toHaveValue`, `toBeChecked`, `toBeVisible` |
 | Visible / hidden shortcut on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
+
+### Recordings dashboard
+
+**Dashboard** in the popup opens a page listing every recording, newest first. Each one shows its test name, page, date, length, step count, video size and any fragile locators.
+
+- **Show code**: the generated `.spec.ts`, with **Copy**. **⬇ .spec.ts** downloads it.
+- **⬇ .webm**: downloads the video to watch in your local player (QuickTime, VLC, or drag it into a Chrome tab). Greyed out when the recording had no video.
+- **Search**: by test name, page URL or date.
+- **Delete**: click twice. It removes the recording and its video.
+
+Changes you make in the step editor after stopping are saved to that recording. Recordings and videos stay in the extension's local storage (`unlimitedStorage`) until you delete them; the header shows how much video you're keeping.
 
 ### Step editor
 
@@ -237,7 +249,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay suite, step editor suite, recheck suite
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard suites
 ```
 
 ## Limitations

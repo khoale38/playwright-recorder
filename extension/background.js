@@ -13,6 +13,44 @@ function mutateSteps(fn) {
   return queue;
 }
 
+let historyQueue = Promise.resolve();
+function mutateHistory(fn) {
+  historyQueue = historyQueue
+    .then(async () => {
+      const { history = [] } = await chrome.storage.local.get('history');
+      await chrome.storage.local.set({ history: fn(history) });
+    })
+    .catch((err) => console.error('[pw-recorder] history update failed', err));
+  return historyQueue;
+}
+
+async function saveToHistory(rec, videoSize) {
+  const [{ steps = [] }, options] = await Promise.all([chrome.storage.session.get('steps'), getOptions()]);
+  if (steps.length < 2 && !videoSize) return;
+  const entry = {
+    id: rec.id,
+    name: options.testName,
+    startUrl: rec.startUrl,
+    startedAt: rec.startedAt,
+    stoppedAt: Date.now(),
+    steps,
+    codegen: {
+      dynamic: options.dynamic ?? true,
+      uniqueText: !!options.uniqueText,
+      testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
+    },
+    videoSize,
+  };
+  await mutateHistory((history) => [entry, ...history.filter((h) => h.id !== entry.id)]);
+}
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'session' || !changes.steps?.newValue) return;
+  const rec = await getRec();
+  if (rec.recording || !rec.id) return;
+  await mutateHistory((history) => history.map((h) => (h.id === rec.id ? { ...h, steps: changes.steps.newValue } : h)));
+});
+
 async function getRec() {
   const { rec } = await chrome.storage.session.get('rec');
   return rec ?? { recording: false };
@@ -28,6 +66,7 @@ const CONTENT_SCRIPTS = ['vendor/playwright-injected.js', 'content.js'];
 const WATCHED_FILES = [
   'manifest.json', 'background.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
   'popup.html', 'popup.css', 'popup.js', 'editor.html', 'editor.css', 'editor.js', 'videoStore.js',
+  'dashboard.html', 'dashboard.css', 'dashboard.js',
   'vendor/playwright-injected.js',
 ];
 const isUnpacked = !('update_url' in chrome.runtime.getManifest());
@@ -313,7 +352,7 @@ async function startRecording({ tabId, streamId }) {
   const options = await getOptions();
 
   await chrome.storage.session.set({
-    rec: { recording: true, tabId, startUrl: tab.url, startedAt: Date.now(), video: !!streamId },
+    rec: { id: crypto.randomUUID(), recording: true, tabId, startUrl: tab.url, startedAt: Date.now(), video: !!streamId },
     steps: [{ action: 'goto', url: tab.url, t: Date.now() }],
     pointerFrameId: 0,
   });
@@ -359,13 +398,14 @@ async function stopRecording({ showResult = false } = {}) {
   let videoSize = 0;
   if (rec.video) {
     try {
-      const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-video' });
+      const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-video', id: rec.id });
       videoSize = res?.size ?? 0;
     } finally {
       await closeOffscreen();
     }
   }
   await queue;
+  await saveToHistory(rec, videoSize);
   if (showResult) await showResultInPage(rec.tabId);
   return { ok: true, videoSize };
 }
