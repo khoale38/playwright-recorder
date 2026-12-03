@@ -136,7 +136,7 @@ try {
   await page.keyboard.press('Alt+Shift+KeyR'); await page.waitForTimeout(1000);
   const panelCode = await page.evaluate(() => document.querySelector('pw-recorder-result')?.shadowRoot.querySelector('pre').textContent ?? '');
   console.log('\n----- in-page toggle -----\noverlay shown:', overlayOn, '\n' + panelCode);
-  if (!overlayOn || !panelCode.includes("getByPlaceholder('Search docs')")) throw new Error('In-page toggle or results panel failed');
+  if (!overlayOn || !/getBy(Placeholder|Role)\([^)]*Search docs/.test(panelCode)) throw new Error('In-page toggle or results panel failed');
 } finally {
   await context.close();
 }

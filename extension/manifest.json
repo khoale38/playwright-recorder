@@ -29,6 +29,7 @@
         "<all_urls>"
       ],
       "js": [
+        "vendor/playwright-injected.js",
         "content.js"
       ],
       "run_at": "document_start",

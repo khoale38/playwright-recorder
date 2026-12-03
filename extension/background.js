@@ -1,4 +1,4 @@
-import { appendStep, generateTest } from './codegen.js';
+import { appendStep, generateTest, primaryTestIdAttribute } from './codegen.js';
 
 const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow' };
 
@@ -26,9 +26,9 @@ async function getOptions() {
 
 async function ensureContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['vendor/playwright-injected.js', 'content.js'] });
   } catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['vendor/playwright-injected.js', 'content.js'] });
   }
 }
 
@@ -86,6 +86,7 @@ async function showResultInPage(tabId) {
     startUrl: rec?.startUrl,
     dynamic: options.dynamic ?? true,
     uniqueText: !!options.uniqueText,
+    testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
   });
   await chrome.tabs.sendMessage(tabId, { type: 'show-result', code }, { frameId: 0 }).catch(() => {});
 }

@@ -17,6 +17,28 @@
     const list = String(value ?? '').split(/[\s,]+/).filter((a) => /^[A-Za-z_][\w:.-]*$/.test(a));
     testIdAttrs = list.length ? list : DEFAULT_TEST_ID_ATTRS;
     interactiveSelector = buildInteractive();
+    pwEngine = undefined;
+  }
+
+  let pwEngine;
+
+  function playwrightEngine() {
+    if (pwEngine === undefined) {
+      try {
+        pwEngine = new globalThis.__pwInjectedScriptClass(window, {
+          isUnderTest: false,
+          sdkLanguage: 'javascript',
+          testIdAttributeName: testIdAttrs[0],
+          stableRafCount: 1,
+          browserName: 'chromium',
+          customEngines: [],
+        });
+      } catch (err) {
+        console.warn('[pw-recorder] Playwright selector engine unavailable, using fallback', err);
+        pwEngine = null;
+      }
+    }
+    return pwEngine;
   }
   const NAME_FROM_CONTENT = new Set([
     'button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
@@ -363,6 +385,18 @@
   }
 
   function locatorFor(el) {
+    const pw = playwrightEngine();
+    if (pw) {
+      try {
+        return pw.utils.asLocator('javascript', pw.generateSelectorSimple(el));
+      } catch (err) {
+        console.warn('[pw-recorder] Playwright could not generate a locator, using fallback', err);
+      }
+    }
+    return fallbackLocatorFor(el);
+  }
+
+  function fallbackLocatorFor(el) {
     deepCache = new Map();
     try {
       return computeLocator(el);
@@ -630,20 +664,46 @@
     hiddenWatch = null;
   }
 
+  function textAssertion(target, text) {
+    const pw = playwrightEngine();
+    if (pw) {
+      try {
+        const selector = pw.generateSelector(target, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector;
+        const resolved = pw.querySelector(pw.parseSelector(selector), document, false);
+        if (resolved && pw.utils.elementText(new Map(), resolved).normalized === text) {
+          return { action: 'assertText', locator: pw.utils.asLocator('javascript', selector), value: text };
+        }
+      } catch (err) {
+        console.warn('[pw-recorder] text assertion locator failed, using fallback', err);
+      }
+    }
+    const locator = locatorFor(target);
+    return /(^|\.)getByText\(/.test(locator)
+      ? { action: 'assertVisible', locator }
+      : { action: 'assertText', locator, value: text };
+  }
+
+  function textPlaywrightCompares(el) {
+    const pw = playwrightEngine();
+    return pw ? pw.utils.elementText(new Map(), el).normalized : norm(el.textContent);
+  }
+
   function recordAssertion(node) {
     const el = normalizeTarget(node);
     const target = isTextEntry(actionTarget(el)) || isCheckable(actionTarget(el)) || actionTarget(el).tagName === 'SELECT'
       ? actionTarget(el)
       : innerControl(el) ?? el;
-    const locator = locatorFor(target);
-    if (isCheckable(target)) send({ action: 'assertChecked', locator, value: target.checked });
+    if (isCheckable(target)) send({ action: 'assertChecked', locator: locatorFor(target), value: target.checked });
     else if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
-      send({ action: 'assertValue', locator, value: target.value, sensitive: target.type === 'password' });
+      send({ action: 'assertValue', locator: locatorFor(target), value: target.value, sensitive: target.type === 'password' });
     } else {
-      const text = norm(flatText(target));
-      const slotted = text !== norm(target.textContent);
-      if (text && text.length <= 120 && !slotted) send({ action: 'assertText', locator, value: text });
-      else send({ action: 'assertVisible', locator });
+      const shown = norm(flatText(target));
+      const compared = textPlaywrightCompares(target);
+      if (shown && shown.length <= 120 && compared === shown) {
+        send(textAssertion(target, compared));
+      } else {
+        send({ action: 'assertVisible', locator: locatorFor(target) });
+      }
     }
     flash(target);
   }

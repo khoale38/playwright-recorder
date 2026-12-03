@@ -5,7 +5,8 @@
   "scripts": {
     "verify": "node verify.mjs",
     "record": "node record.mjs",
-    "replay": "playwright test -c playwright.tenant.config.mjs"
+    "replay": "playwright test -c playwright.tenant.config.mjs",
+    "vendor": "node ../scripts/vendor-playwright.mjs"
   },
   "keywords": [],
   "author": "",

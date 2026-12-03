@@ -71,9 +71,8 @@ BASE_URL=https://other-tenant.example.com E2E_DATA='{"itemName":"Smoke job"}' np
 
 ### Web components and shadow DOM
 
-Locators look inside open shadow roots, the same way Playwright's do, so component libraries like Skedulo's Breeze work:
+Playwright's engine looks inside open shadow roots and follows `<slot>`s, so component libraries like Skedulo's Breeze work. On top of that:
 
-- **Slotted text** is followed through `<slot>`s when computing names and text.
 - **A clicked custom element** with a single control in its shadow root, like a `<brz-button>` wrapping a `<button>`, is recorded as that control: `getByRole('button', { name: 'Save' })`.
 - **Text that only arrives through a slot** is asserted with `toBeVisible()` on a role/name locator. Playwright's `toHaveText()` reads `textContent`, which is empty for slotted content.
 
@@ -100,16 +99,13 @@ Tests never contain raw mouse coordinates. The cursor position is only used to:
 
 ### Locator strategy
 
-Like Playwright codegen, it picks the first locator that matches exactly one element:
+Locators come from **Playwright's own selector generator**, the same code `npx playwright codegen` uses. It's vendored from `playwright-core` into `extension/vendor/`. So every recorded locator is one Playwright resolves the same way on replay: roles, accessible names, shadow DOM, test ids and scoping all follow Playwright's rules.
 
-1. A test-id attribute on the element, in priority order: `data-testid` (as `getByTestId`), then `data-test-id`, `data-test`, `data-cy`, `data-qa` (as `locator('[attr="…"]')`). Change the list in the popup's **Test ID attributes** field.
-   - If the element has none but a parent up to 3 levels up does, the locator is scoped to that parent: `getByTestId('summary-card').getByText('Total: 4 items')`.
-2. `getByRole(role, { name })`, then `exact: true`
-3. `getByLabel`, `getByPlaceholder`, `getByAltText`, `getByTitle`
-4. `getByText(text, { exact: true })`
-5. Stable `#id` or `[name=…]`
-6. Scoped to a unique ancestor, e.g. `getByTestId('row-beta').getByRole('button', { name: 'Delete' })`
-7. `.nth(i)` on the best candidate, then a CSS path as a last resort
+- **Test ids:** the first attribute in the popup's **Test ID attributes** field (default `data-testid`) is passed to Playwright as its test-id attribute. If it isn't `data-testid`, the generated test sets `testIdAttribute` in `test.use()` so `getByTestId()` keeps working.
+- **Text assertions (Alt+click):** these use Playwright's `forTextExpect` mode, which avoids text-based locators, so the assertion doesn't just repeat itself: `expect(getByTestId('summary-card').locator('span')).toHaveText('Total: 4 items')`. The asserted text is what Playwright's `toHaveText()` will compare. If that locator would point at a bigger container, the recorder falls back to `toBeVisible()` on the element's own locator.
+- **Fallback:** if the vendored engine fails to load, a built-in approximation takes over (test id → role → label/placeholder → text → id → scoped → CSS path).
+
+**Upgrading Playwright:** after bumping `@playwright/test` in `e2e/`, run `npm run vendor` there and reload the extension, so recorded locators match the version you test with.
 
 ## Architecture
 
@@ -152,6 +148,6 @@ cd e2e && npm install && npx playwright install chromium && npm run verify
 ## Limitations
 
 - Chrome/Chromium only (MV3 + `tabCapture` + offscreen documents).
-- Role/name detection approximates Playwright's engine. If a generated locator is off, edit it or add `data-testid`.
+- Locators are unique when recorded. Text that also appears elsewhere later (e.g. a status name that's also a badge) can become ambiguous on replay. A `data-testid` in the app is the robust fix.
 - Hover detection is heuristic. Turn it off in the popup if a page animates constantly.
 - File uploads emit a `setInputFiles` with the original file names. Point those at real fixtures.

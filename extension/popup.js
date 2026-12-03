@@ -1,4 +1,4 @@
-import { generateTest } from './codegen.js';
+import { generateTest, primaryTestIdAttribute } from './codegen.js';
 import { loadVideo, deleteVideo } from './videoStore.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +38,7 @@ function render() {
         startUrl: state.rec?.startUrl,
         dynamic: options.dynamic,
         uniqueText: options.uniqueText,
+        testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
       })
     : '// Press "Start recording", then interact with the page.';
   for (const id of ['copy', 'download', 'clear']) $(id).disabled = !steps.length;

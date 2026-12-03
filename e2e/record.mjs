@@ -2,7 +2,7 @@ import { chromium } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { generateTest } from '../extension/codegen.js';
+import { generateTest, primaryTestIdAttribute } from '../extension/codegen.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extPath = path.resolve(here, '../extension');
@@ -73,6 +73,7 @@ export async function exportRecording(context, outDir = tenantDir) {
       startUrl: rec?.startUrl,
       dynamic: options.dynamic ?? true,
       uniqueText: !!options.uniqueText,
+      testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
     }),
   );
   await writeFile(`${base}.steps.json`, JSON.stringify(steps, null, 2));

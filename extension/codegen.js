@@ -180,9 +180,12 @@ function stepLines(step, i, ctx) {
   }
 }
 
+export const primaryTestIdAttribute = (list) =>
+  String(list ?? '').split(/[\s,]+/).find((a) => /^[A-Za-z_][\w:.-]*$/.test(a)) ?? 'data-testid';
+
 export function generateTest(
   steps,
-  { testName = 'recorded flow', viewport, dynamic = true, uniqueText = false, startUrl } = {},
+  { testName = 'recorded flow', viewport, dynamic = true, uniqueText = false, startUrl, testIdAttribute = 'data-testid' } = {},
 ) {
   const ctx = makeContext(steps, { dynamic, uniqueText, startUrl: startUrl ?? steps.find((s) => s.action === 'goto')?.url });
   const usesExpect = steps.some((s) => s.action.startsWith('assert'));
@@ -191,6 +194,9 @@ export function generateTest(
   const use = [];
   if (ctx.origin) use.push(`baseURL: process.env.BASE_URL ?? ${q(ctx.origin)}`);
   if (viewport?.width && viewport?.height) use.push(`viewport: { width: ${viewport.width}, height: ${viewport.height} }`);
+  if (testIdAttribute !== 'data-testid' && steps.some((s) => /getByTestId\(/.test(`${s.locator} ${s.target ?? ''} ${(s.frame ?? []).join(' ')}`))) {
+    use.push(`testIdAttribute: ${q(testIdAttribute)}`);
+  }
   if (use.length) lines.push(`test.use({ ${use.join(', ')} });`, '');
 
   if (ctx.data.length) {
