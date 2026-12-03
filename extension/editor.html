@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Recorded Steps</title>
+    <link rel="stylesheet" href="editor.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Recorded steps</h1>
+      <label class="field">
+        Test name
+        <input id="testName" type="text" />
+      </label>
+      <label class="field">
+        Replay in
+        <select id="target"></select>
+      </label>
+      <div class="buttons">
+        <button id="replayAll" class="primary">▶ Replay all</button>
+        <button id="undo" disabled>↶ Undo</button>
+      </div>
+    </header>
+
+    <p id="notice" class="notice" hidden></p>
+    <p id="replaySummary" class="summary" hidden></p>
+
+    <main>
+      <section class="steps-pane">
+        <ol id="steps" class="steps"></ol>
+        <p id="empty" class="empty" hidden>No steps yet. Record something first.</p>
+        <datalist id="groups"></datalist>
+      </section>
+
+      <section class="code-pane">
+        <div class="code-head">
+          <span>Generated test</span>
+          <div>
+            <button id="copy">Copy</button>
+            <button id="download">.spec.ts</button>
+          </div>
+        </div>
+        <pre><code id="code"></code></pre>
+      </section>
+    </main>
+
+    <script type="module" src="editor.js"></script>
+  </body>
+</html>

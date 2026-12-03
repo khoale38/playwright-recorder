@@ -27,7 +27,8 @@ async function getOptions() {
 const CONTENT_SCRIPTS = ['vendor/playwright-injected.js', 'content.js'];
 const WATCHED_FILES = [
   'manifest.json', 'background.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
-  'popup.html', 'popup.css', 'popup.js', 'videoStore.js', 'vendor/playwright-injected.js',
+  'popup.html', 'popup.css', 'popup.js', 'editor.html', 'editor.css', 'editor.js', 'videoStore.js',
+  'vendor/playwright-injected.js',
 ];
 const isUnpacked = !('update_url' in chrome.runtime.getManifest());
 
@@ -252,7 +253,7 @@ async function publishReplay(tabId, state) {
   await chrome.tabs.sendMessage(tabId, { type: 'replay-progress', ...state }, { frameId: 0 }).catch(() => {});
 }
 
-async function startReplay(tabId) {
+async function startReplay(tabId, { from = 0 } = {}) {
   if (replayRunning) throw new Error('A replay is already running');
   if ((await getRec()).recording) throw new Error('Stop recording before replaying');
   const { steps = [] } = await chrome.storage.session.get('steps');
@@ -260,7 +261,12 @@ async function startReplay(tabId) {
 
   replayRunning = true;
   const labels = stepCodes(steps);
-  const results = steps.map((_, index) => ({ index, label: labels[index], status: 'pending' }));
+  const results = steps.map((_, index) => ({
+    index,
+    label: labels[index],
+    status: index < from ? 'skipped' : 'pending',
+    note: index < from ? 'before the replay start point' : undefined,
+  }));
   let mode = 'cdp';
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
@@ -269,7 +275,7 @@ async function startReplay(tabId) {
   }
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: true }).catch(() => {});
-    for (const result of results) {
+    for (const result of results.slice(from)) {
       result.status = 'running';
       await publishReplay(tabId, { running: true, mode, results });
       const started = Date.now();
@@ -372,7 +378,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'replay-start': {
         const tabId = msg.tabId ?? sender.tab?.id;
         if (!tabId) return { ok: false, error: 'No tab to replay in' };
-        startReplay(tabId).catch((err) => console.warn('[pw-recorder] replay failed', err));
+        if (replayRunning) return { ok: false, error: 'A replay is already running' };
+        startReplay(tabId, { from: msg.from ?? 0 }).catch((err) => console.warn('[pw-recorder] replay failed', err));
+        return { ok: true };
+      }
+      case 'open-editor': {
+        const url = chrome.runtime.getURL('editor.html');
+        const [existing] = await chrome.tabs.query({ url });
+        if (existing) await chrome.tabs.update(existing.id, { active: true });
+        else await chrome.tabs.create({ url });
         return { ok: true };
       }
       case 'page-toggle': {

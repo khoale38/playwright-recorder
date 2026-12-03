@@ -38,6 +38,18 @@ The visible/hidden shortcuts have **no default keys**. Bind your own at `chrome:
 | Visible / hidden shortcut on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
 
+### Step editor
+
+Open it with **Edit steps** in the popup or **✎ Edit** in the results panel. It's a full tab listing every recorded step, with the generated test beside it.
+
+- **Change steps:** move ↑/↓, duplicate ⧉, delete 🗑, with **Undo** for each change.
+- **Edit values (✎):** the typed text, key, URL, option, expected text, value, count, attribute or ARIA snapshot. Locators are shown but can't be edited: replay matches the selector stored at record time.
+- **Assertions:** turn a click or hover into an "is visible" assertion, or use **+ assert** to add visible / hidden / text / enabled / disabled / checked / count after any step, on that step's locator.
+- **Groups:** consecutive steps with the same name are wrapped in `await test.step('…', async () => { … })`, so Playwright reports read like a script.
+- **Replay:** **▶ Replay all**, or **▶** on a step to replay from there. Earlier steps are marked skipped, so the page needs to already be in the right state. Each row shows ✓ / ✗ / – live.
+
+Editing is locked while a recording or replay is running.
+
 ### In-browser replay
 
 Check a recording straight away in your own signed-in tab, with no Playwright install or login. Click **▶ Replay** in the results panel or the popup.
@@ -189,7 +201,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay suite, then the step editor suite
 ```
 
 ## Limitations

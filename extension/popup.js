@@ -40,7 +40,7 @@ function render() {
         testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
       })
     : '// Press "Start recording", then interact with the page.';
-  for (const id of ['copy', 'download', 'clear']) $(id).disabled = !steps.length;
+  for (const id of ['copy', 'download', 'clear', 'edit']) $(id).disabled = !steps.length;
   $('replay').disabled = !steps.length || recording;
   $('optUnique').disabled = !options.dynamic;
 }
@@ -114,6 +114,10 @@ async function init() {
   for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
+  $('edit').addEventListener('click', async () => {
+    await chrome.runtime.sendMessage({ type: 'open-editor' });
+    window.close();
+  });
   $('replay').addEventListener('click', async () => {
     showError();
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

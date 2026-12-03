@@ -1124,7 +1124,7 @@
         pre{margin:0;padding:10px 12px;max-height:50vh;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre}
       </style>
       <div class="panel" role="dialog" aria-label="Generated Playwright test">
-        <header><b></b><span><button class="replay">▶ Replay</button><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
+        <header><b></b><span><button class="replay">▶ Replay</button><button class="edit">✎ Edit</button><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
         <pre></pre>
       </div>`;
     root.querySelector('pre').textContent = code;
@@ -1134,6 +1134,9 @@
       e.target.textContent = 'Copied';
     });
     root.querySelector('.close').addEventListener('click', () => host.remove());
+    root.querySelector('.edit').addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'open-editor' }).catch(() => {});
+    });
     root.querySelector('.replay').addEventListener('click', () => {
       host.remove();
       chrome.runtime.sendMessage({ type: 'replay-start' }).catch(() => {});

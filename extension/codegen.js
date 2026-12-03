@@ -246,9 +246,18 @@ export function generateTest(
   }
 
   lines.push(`test(${q(testName)}, async ({ page }) => {`);
+  let group = null;
   steps.forEach((step, i) => {
-    for (const line of stepLines(step, i, ctx)) lines.push(`  ${line}`);
+    const stepGroup = step.group?.trim() || null;
+    if (stepGroup !== group) {
+      if (group) lines.push('  });');
+      if (stepGroup) lines.push(`  await test.step(${q(stepGroup)}, async () => {`);
+      group = stepGroup;
+    }
+    const indent = group ? '    ' : '  ';
+    for (const line of stepLines(step, i, ctx)) lines.push(`${indent}${line}`);
   });
+  if (group) lines.push('  });');
   lines.push('});', '');
   return lines.join('\n');
 }
