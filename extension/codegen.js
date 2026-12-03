@@ -4,8 +4,19 @@ export const q = (s) =>
 const sameTarget = (a, b) =>
   a && b && a.locator && a.locator === b.locator && (a.frame ?? []).join() === (b.frame ?? []).join();
 
-export function appendStep(steps, step) {
+const pageOf = (step) => step.page ?? 'page';
+
+export function appendStep(steps, incoming) {
   const out = [...steps];
+  let step = incoming;
+  if (step.action.startsWith('assert')) {
+    let reloads = 0;
+    while (out.at(-1 - reloads)?.action === 'reload' && pageOf(out.at(-1 - reloads)) === pageOf(step)) reloads++;
+    if (reloads >= 2) {
+      out.splice(out.length - reloads, reloads);
+      step = { ...step, retry: 'reload' };
+    }
+  }
   const last = out.at(-1);
 
   switch (step.action) {
@@ -116,10 +127,10 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
   return {
     data,
     origin,
-    loc: (code, i, frame = []) => {
+    loc: (code, i, frame = [], pageVar = 'page') => {
       if (!code) return null;
       const frames = frame.map((f) => `${dynamicLocator(f, known(i))}.contentFrame().`).join('');
-      return `page.${frames}${dynamicLocator(code, known(i))}`;
+      return `${pageVar}.${frames}${dynamicLocator(code, known(i))}`;
     },
     text: (raw, i) => (dynamic ? dynamicLiteral(raw, known(i)) : q(raw)),
     value: (raw, i) => {
@@ -144,14 +155,38 @@ function clickOptions(step) {
 
 const SECRET = "process.env.E2E_PASSWORD ?? ''";
 
+function dialogLines(dialogs, i, ctx) {
+  const [d, ...rest] = dialogs;
+  const pg = pageOf(d);
+  const answer = d.accept === false && d.kind !== 'alert'
+    ? 'await dialog.dismiss();'
+    : d.kind === 'prompt' ? `await dialog.accept(${ctx.text(d.value ?? '', i)});` : 'await dialog.accept();';
+  const inner = [...(rest.length ? dialogLines(rest, i, ctx) : []), answer, `expect(dialog.message()).toBe(${ctx.text(d.message ?? '', i)});`];
+  return [`${pg}.once('dialog', async (dialog) => {`, ...inner.map((line) => `  ${line}`), '});'];
+}
+
+function responseCheck(r, name) {
+  const conds = [`r.url().includes(${q(r.path)})`, `r.request().method() === ${q(r.method)}`];
+  if (r.operation && r.opSource === 'operationName') conds.push(`r.request().postDataJSON()?.operationName === ${q(r.operation)}`);
+  else if (r.operation) conds.push(`(r.request().postData() ?? '').includes(${q(`mutation ${r.operation}`)})`);
+  const after = [`expect((await ${name}).status()).toBeLessThan(400);`];
+  if (r.opSource) after.push(`expect((await (await ${name}).json()).errors).toBeUndefined();`);
+  return { conds: conds.join(' && '), after };
+}
+
 function stepLines(step, i, ctx) {
-  const loc = ctx.loc(step.locator, i, step.frame);
+  const pg = pageOf(step);
+  const loc = ctx.loc(step.locator, i, step.frame, pg);
 
   switch (step.action) {
     case 'goto':
-      return [`await page.goto(${ctx.url(step.url)});`];
+      return [`await ${pg}.goto(${ctx.url(step.url)});`];
     case 'reload':
-      return ['await page.reload();'];
+      return [`await ${pg}.reload();`];
+    case 'dialog':
+      return dialogLines([step], i, ctx);
+    case 'closePage':
+      return [`await ${pg}.close();`];
     case 'click':
       return [`await ${loc}.click(${clickOptions(step)});`];
     case 'dblclick':
@@ -161,7 +196,7 @@ function stepLines(step, i, ctx) {
     case 'fill':
       return [`await ${loc}.fill(${step.sensitive ? SECRET : ctx.input(step, i)});`];
     case 'press':
-      return [loc ? `await ${loc}.press(${q(step.key)});` : `await page.keyboard.press(${q(step.key)});`];
+      return [loc ? `await ${loc}.press(${q(step.key)});` : `await ${pg}.keyboard.press(${q(step.key)});`];
     case 'check':
       return [`await ${loc}.check();`];
     case 'uncheck':
@@ -173,7 +208,7 @@ function stepLines(step, i, ctx) {
     case 'upload':
       return [`await ${loc}.setInputFiles([${step.value.map(q).join(', ')}]); // TODO: point these at real fixture files`];
     case 'drag':
-      return [`await ${loc}.dragTo(${ctx.loc(step.target, i, step.frame)});`];
+      return [`await ${loc}.dragTo(${ctx.loc(step.target, i, step.frame, pg)});`];
     case 'assertText':
       if (/(^|\.)getByText\([^)]*\)$/.test(step.locator)) return [`await expect(${loc}).toBeVisible();`];
       return [`await expect(${loc}).toHaveText(${ctx.text(step.value, i)});`];
@@ -214,9 +249,9 @@ function stepLines(step, i, ctx) {
     case 'assertScreenshot':
       return [`await expect(${loc}).toHaveScreenshot();`];
     case 'assertURL':
-      return [`await expect(page).toHaveURL(${ctx.urlMatcher(step.value)});`];
+      return [`await expect(${pg}).toHaveURL(${ctx.urlMatcher(step.value)});`];
     case 'assertTitle':
-      return [`await expect(page).toHaveTitle(${ctx.text(step.value, i)});`];
+      return [`await expect(${pg}).toHaveTitle(${ctx.text(step.value, i)});`];
     default:
       return [`// unsupported step: ${JSON.stringify(step)}`];
   }
@@ -225,19 +260,90 @@ function stepLines(step, i, ctx) {
 export const primaryTestIdAttribute = (list) =>
   String(list ?? '').split(/[\s,]+/).find((a) => /^[A-Za-z_][\w:.-]*$/.test(a)) ?? 'data-testid';
 
+const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+
+function wrappedLines(steps, i, ctx, names) {
+  const step = steps[i];
+  const pg = pageOf(step);
+  const before = [];
+  const after = [];
+
+  const dialogs = [];
+  for (let j = i + 1; steps[j]?.action === 'dialog'; j++) dialogs.push(steps[j]);
+  if (dialogs.length && step.action !== 'dialog') before.push(...dialogLines(dialogs, i, ctx));
+
+  if (step.opensPage) {
+    before.push(`const ${step.opensPage}Promise = ${pg}.waitForEvent('popup');`);
+    after.push(`${step.opensPage} = await ${step.opensPage}Promise;`);
+  }
+  for (const r of step.responses ?? []) {
+    const base = r.operation ? `${lowerFirst(r.operation.replace(/\W/g, ''))}Response` : 'saveResponse';
+    let name = base;
+    for (let n = 2; names.has(name); n++) name = `${base}${n}`;
+    names.add(name);
+    const check = responseCheck(r, name);
+    before.push(`const ${name} = ${pg}.waitForResponse((r) => ${check.conds});`);
+    after.push(...check.after);
+  }
+
+  let body = stepLines(step, i, ctx);
+  if (step.action.startsWith('assert') && step.retry) {
+    body = [
+      'await expect(async () => {',
+      ...(step.retry === 'reload' ? [`  await ${pg}.reload();`] : []),
+      ...body.map((line) => `  ${line}`),
+      '}).toPass({ timeout: 30_000 });',
+    ];
+  } else if (step.action.startsWith('assert') && step.soft) {
+    body = body.map((line, n) => (n === 0 ? line.replace(/^await expect\(/, 'await expect.soft(') : line));
+  }
+  return [...before, ...body, ...after];
+}
+
+const isConsumedDialog = (steps, i) => {
+  if (steps[i].action !== 'dialog') return false;
+  let j = i - 1;
+  while (steps[j]?.action === 'dialog') j--;
+  return j >= 0;
+};
+
 export function generateTest(
   steps,
-  { testName = 'recorded flow', dynamic = true, uniqueText = false, startUrl, testIdAttribute = 'data-testid' } = {},
+  { testName = 'recorded flow', dynamic = true, uniqueText = false, startUrl, testIdAttribute = 'data-testid', pinClock = false } = {},
 ) {
   const ctx = makeContext(steps, { dynamic, uniqueText, startUrl: startUrl ?? steps.find((s) => s.action === 'goto')?.url });
-  const usesExpect = steps.some((s) => s.action.startsWith('assert'));
-  const lines = [`import { test${usesExpect ? ', expect' : ''} } from '@playwright/test';`, ''];
+  const clock = pinClock ? steps.find((s) => s.action === 'goto' && s.clock)?.clock : null;
+  const pages = [...new Set(steps.map((s) => s.opensPage).filter(Boolean))];
+
+  const body = [];
+  if (pages.length) body.push(`  let ${pages.map((p) => `${p}: Page`).join(', ')};`);
+  if (clock) body.push(`  await page.clock.install({ time: new Date(${q(clock.time)}) });`);
+  const names = new Set();
+  let group = null;
+  steps.forEach((step, i) => {
+    if (isConsumedDialog(steps, i)) return;
+    const stepGroup = step.group?.trim() || null;
+    if (stepGroup !== group) {
+      if (group) body.push('  });');
+      if (stepGroup) body.push(`  await test.step(${q(stepGroup)}, async () => {`);
+      group = stepGroup;
+    }
+    const indent = group ? '    ' : '  ';
+    for (const line of wrappedLines(steps, i, ctx, names)) body.push(`${indent}${line}`);
+  });
+  if (group) body.push('  });');
+
+  const imports = ['test'];
+  if (body.some((line) => /\bexpect[.(]/.test(line))) imports.push('expect');
+  if (pages.length) imports.push('type Page');
+  const lines = [`import { ${imports.join(', ')} } from '@playwright/test';`, ''];
 
   const use = [];
   if (ctx.origin) use.push(`baseURL: process.env.BASE_URL ?? ${q(ctx.origin)}`);
   if (testIdAttribute !== 'data-testid' && steps.some((s) => /getByTestId\(/.test(`${s.locator} ${s.target ?? ''} ${(s.frame ?? []).join(' ')}`))) {
     use.push(`testIdAttribute: ${q(testIdAttribute)}`);
   }
+  if (clock?.timezoneId) use.push(`timezoneId: ${q(clock.timezoneId)}`);
   if (use.length) lines.push(`test.use({ ${use.join(', ')} });`, '');
 
   if (ctx.data.length) {
@@ -249,20 +355,7 @@ export function generateTest(
     lines.push("  ...JSON.parse(process.env.E2E_DATA ?? '{}'),", '};', '');
   }
 
-  lines.push(`test(${q(testName)}, async ({ page }) => {`);
-  let group = null;
-  steps.forEach((step, i) => {
-    const stepGroup = step.group?.trim() || null;
-    if (stepGroup !== group) {
-      if (group) lines.push('  });');
-      if (stepGroup) lines.push(`  await test.step(${q(stepGroup)}, async () => {`);
-      group = stepGroup;
-    }
-    const indent = group ? '    ' : '  ';
-    for (const line of stepLines(step, i, ctx)) lines.push(`${indent}${line}`);
-  });
-  if (group) lines.push('  });');
-  lines.push('});', '');
+  lines.push(`test(${q(testName)}, async ({ page }) => {`, ...body, '});', '');
   return lines.join('\n');
 }
 

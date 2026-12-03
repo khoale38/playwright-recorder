@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Dispatch</title>
+  <style>body{font:15px system-ui,sans-serif;margin:24px}label,p,ul{display:block;margin:10px 0}</style>
+</head>
+<body>
+  <h1>Dispatch</h1>
+  <p data-testid="today" id="today"></p>
+  <label>Job name <input id="jobName" /></label>
+  <button type="button" id="save">Save job</button>
+  <h2>Synced jobs</h2>
+  <ul id="jobs"></ul>
+  <button type="button" id="delete">Delete job</button>
+  <p id="status" role="status"></p>
+  <a href="/details.html" target="_blank">Open details</a>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    $('today').textContent = `Today ${now.toDateString()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const gql = (body) => fetch('/api/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    gql({ operationName: 'Jobs', query: 'query Jobs { jobs { name } }' });
+    fetch('/api/jobs').then((r) => r.json()).then(({ jobs }) => {
+      $('jobs').replaceChildren(...jobs.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
+    });
+    $('save').addEventListener('click', async () => {
+      const res = await gql({ operationName: 'UpdateJob', query: 'mutation UpdateJob($name: String!) { updateJob(name: $name) { ok } }', variables: { name: $('jobName').value } });
+      fetch('/collect', { method: 'POST', body: 'clicked save' });
+      $('status').textContent = res.ok ? 'Saving…' : 'Save failed';
+    });
+    $('delete').addEventListener('click', () => {
+      if (confirm('Delete Pump repair?')) $('status').textContent = 'Deleted Pump repair';
+    });
+  </script>
+</body>
+</html>

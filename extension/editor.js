@@ -19,7 +19,17 @@ const FIELDS = {
   assertCount: [{ key: 'value', label: 'Expected count', number: true }],
   assertChecked: [{ key: 'value', label: 'Should be checked', boolean: true }],
   assertAriaSnapshot: [{ key: 'value', label: 'ARIA snapshot (YAML)', multiline: true }],
+  dialog: [
+    { key: 'message', label: 'Expected dialog message' },
+    { key: 'accept', label: 'Accept (OK); unticked = Cancel', boolean: true },
+    { key: 'value', label: 'Text to enter (prompt dialogs only)' },
+  ],
 };
+const ASSERTION_EXTRAS = [
+  { key: 'soft', label: 'Soft: keep going if this fails (expect.soft)', boolean: true },
+  { key: 'retry', label: 'Retry', choices: [['', 'No, fail after 5s'], ['wait', 'Wait up to 30s'], ['reload', 'Reload the page until it passes (30s)']] },
+];
+const fieldsFor = (step) => [...(FIELDS[step.action] ?? []), ...(step.action.startsWith('assert') ? ASSERTION_EXTRAS : [])];
 const CONVERTIBLE = new Set(['click', 'dblclick', 'hover']);
 const NEW_ASSERTIONS = [
   ['assertVisible', 'is visible'],
@@ -123,13 +133,30 @@ function healthPanel(step, i) {
   return panel;
 }
 
+function responsesPanel(step, i) {
+  const list = document.createElement('ul');
+  list.className = 'alts';
+  list.setAttribute('aria-label', `Responses step ${i + 1} waits for`);
+  step.responses.forEach((r, n) => {
+    const li = document.createElement('li');
+    li.className = 'alt';
+    const code = document.createElement('code');
+    code.textContent = `waits for ${r.method} ${r.path}${r.operation ? ` (${r.operation})` : ''} to succeed`;
+    const rest = step.responses.filter((_, k) => k !== n);
+    li.append(code, button('Remove', () => save(steps.map((s, j) => (j === i ? { ...s, responses: rest.length ? rest : undefined } : s))), `Stop waiting for ${r.method} ${r.path}${r.operation ? ` ${r.operation}` : ''}`));
+    list.appendChild(li);
+  });
+  return list;
+}
+
 function convertToAssertion(i) {
-  const { action: _action, button: _button, modifiers: _modifiers, ...rest } = steps[i];
+  const { action: _action, button: _button, modifiers: _modifiers, responses: _responses, opensPage: _opensPage, ...rest } = steps[i];
   editing = null;
   save(steps.map((s, j) => (j === i ? { ...rest, action: 'assertVisible' } : s)));
 }
 
 function readField(field, input, step) {
+  if (field.choices) return input.value || undefined;
   if (field.boolean) return input.checked;
   if (field.number) return Number(input.value);
   if (field.list) {
@@ -150,11 +177,15 @@ function editPanel(step, i) {
     if (step.selector) panel.appendChild(healthPanel(step, i));
   }
   const inputs = [];
-  for (const field of FIELDS[step.action] ?? []) {
+  for (const field of fieldsFor(step)) {
     const label = document.createElement('label');
     label.textContent = field.label;
     let input;
-    if (field.multiline) {
+    if (field.choices) {
+      input = document.createElement('select');
+      for (const [value, text] of field.choices) input.add(new Option(text, value));
+      input.value = step[field.key] ?? '';
+    } else if (field.multiline) {
       input = document.createElement('textarea');
       input.value = step[field.key] ?? '';
     } else {
@@ -176,6 +207,8 @@ function editPanel(step, i) {
     inputs.push([field, input]);
   }
 
+  if (step.responses?.length) panel.appendChild(responsesPanel(step, i));
+
   const buttons = document.createElement('div');
   buttons.className = 'edit-buttons';
   if (inputs.length) {
@@ -194,7 +227,7 @@ function editPanel(step, i) {
     render();
   }));
   panel.appendChild(buttons);
-  if (!inputs.length && !CONVERTIBLE.has(step.action) && !step.alternatives?.length) {
+  if (!inputs.length && !CONVERTIBLE.has(step.action) && !step.alternatives?.length && !step.responses?.length) {
     const none = document.createElement('div');
     none.className = 'locator';
     none.textContent = 'This step has nothing to edit. Delete it or re-record it.';
@@ -329,6 +362,7 @@ function render() {
         dynamic: options.dynamic ?? true,
         uniqueText: !!options.uniqueText,
         testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
+        pinClock: !!options.pinClock,
       })
     : '';
   for (const id of ['copy', 'download']) $(id).disabled = !steps.length;

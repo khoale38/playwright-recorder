@@ -80,6 +80,7 @@ try {
   code = await editor.locator('#code').textContent();
   checks['uses the typed data in assertions'] = ['jobName', 'notes', 'priority'].every((k) => code.includes(`.toHaveValue(data.${k});`));
   checks['asserts checked boxes'] = (code.match(/\)\.toBeChecked\(\);/g) ?? []).length === 2;
+  checks['rechecks are soft so every field is reported'] = (code.match(/await expect\.soft\(/g) ?? []).length === 5;
 } finally {
   await context.close();
 }
@@ -96,6 +97,7 @@ const run = () => new Promise((resolve) => {
 });
 const buggy = await run();
 checks['generated test fails on the lost notes'] = buggy.exitCode !== 0 && /toHaveValue/.test(buggy.out) && buggy.out.includes('Bring the long ladder');
+checks['soft rechecks keep the test going'] = (buggy.out.match(/Error: expect\(locator\)\.toHaveValue/g) ?? []).length === 1 && buggy.out.includes('1 failed');
 notesFixed = true;
 const fixed = await run();
 checks['generated test passes once notes are kept'] = fixed.exitCode === 0;

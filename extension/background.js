@@ -38,6 +38,7 @@ async function saveToHistory(rec, videoSize) {
       dynamic: options.dynamic ?? true,
       uniqueText: !!options.uniqueText,
       testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
+      pinClock: !!options.pinClock,
     },
     videoSize,
   };
@@ -63,11 +64,14 @@ async function getOptions() {
 }
 
 const CONTENT_SCRIPTS = ['vendor/playwright-injected.js', 'content.js'];
+const PAGE_SCRIPTS = ['page-hooks.js'];
+const pageOf = (step) => step.page ?? 'page';
+const aliasOf = (rec, tabId) => rec.pages?.[tabId] ?? (tabId === rec.tabId ? 'page' : null);
 const WATCHED_FILES = [
   'manifest.json', 'background.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
   'popup.html', 'popup.css', 'popup.js', 'editor.html', 'editor.css', 'editor.js', 'videoStore.js',
   'dashboard.html', 'dashboard.css', 'dashboard.js',
-  'vendor/playwright-injected.js',
+  'vendor/playwright-injected.js', 'page-hooks.js',
 ];
 const isUnpacked = !('update_url' in chrome.runtime.getManifest());
 
@@ -111,17 +115,134 @@ if (isUnpacked) {
 chrome.runtime.onInstalled.addListener(async () => {
   const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*', 'file:///*'] });
   for (const tab of tabs) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: PAGE_SCRIPTS, world: 'MAIN' }).catch(() => {});
     chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: CONTENT_SCRIPTS }).catch(() => {});
   }
 });
 
 async function ensureContentScript(tabId) {
+  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: PAGE_SCRIPTS, world: 'MAIN' }).catch(() => {});
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: CONTENT_SCRIPTS });
   } catch {
     await chrome.scripting.executeScript({ target: { tabId }, files: CONTENT_SCRIPTS });
   }
 }
+
+const NOISE = /(analytics|telemetry|segment\.io|sentry|datadog|amplitude|mixpanel|hotjar|intercom|google|doubleclick|newrelic|nr-data|launchdarkly|fullstory|heapanalytics|bugsnag|logrocket|\/(log|logs|metrics|track|collect|beacon|events?|rum)(\/|$))/i;
+
+function describeRequest(d) {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(d.method)) return null;
+  let url;
+  try {
+    url = new URL(d.url);
+  } catch {
+    return null;
+  }
+  if (NOISE.test(url.hostname + url.pathname)) return null;
+  const info = { method: d.method, path: url.pathname };
+  const raw = d.requestBody?.raw?.[0]?.bytes;
+  if (!raw) return info;
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return info;
+  }
+  const ops = [].concat(body).filter((b) => typeof b?.query === 'string');
+  if (!ops.length) return info;
+  const mutations = ops.filter((b) => /^\s*mutation\b/.test(b.query));
+  if (!mutations.length) return null;
+  if (ops.length > 1) return info;
+  const [m] = mutations;
+  const named = m.query.match(/^\s*mutation\s+(\w+)/)?.[1];
+  if (m.operationName) return { ...info, operation: m.operationName, opSource: 'operationName' };
+  if (named) return { ...info, operation: named, opSource: 'query' };
+  return { ...info, opSource: 'graphql' };
+}
+
+const TRIGGERS = new Set(['click', 'dblclick', 'press']);
+const sameRequest = (a, b) => a.method === b.method && a.path === b.path && (a.operation ?? null) === (b.operation ?? null);
+
+function attachResponse(steps, req, alias) {
+  let j = steps.length - 1;
+  while (j >= 0 && (pageOf(steps[j]) !== alias || steps[j].action.startsWith('assert') || steps[j].action === 'dialog')) j--;
+  const step = steps[j];
+  if (!step || !TRIGGERS.has(step.action) || req.t < step.t - 1000 || req.t > step.t + 4000) return steps;
+  const responses = step.responses ?? [];
+  if (responses.length >= 3 || responses.some((r) => sameRequest(r, req))) return steps;
+  const { method, path, operation, opSource, status } = req;
+  const saved = { method, path, status, ...(operation ? { operation } : {}), ...(opSource ? { opSource } : {}) };
+  return steps.map((s, k) => (k === j ? { ...s, responses: [...responses, saved] } : s));
+}
+
+const pendingRequests = new Map();
+const requestWatchers = new Set();
+const REQUEST_FILTER = { urls: ['<all_urls>'], types: ['xmlhttprequest'] };
+
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.tabId < 0) return;
+  const info = describeRequest(d);
+  if (info) pendingRequests.set(d.requestId, { ...info, tabId: d.tabId, t: d.timeStamp });
+}, REQUEST_FILTER, ['requestBody']);
+
+async function requestFinished(d, status) {
+  const req = pendingRequests.get(d.requestId);
+  if (!req) return;
+  pendingRequests.delete(d.requestId);
+  req.status = status;
+  for (const watcher of [...requestWatchers]) watcher(req);
+  const rec = await getRec();
+  const alias = rec.recording && aliasOf(rec, req.tabId);
+  if (alias) await mutateSteps((steps) => attachResponse(steps, req, alias));
+}
+chrome.webRequest.onCompleted.addListener((d) => requestFinished(d, d.statusCode), REQUEST_FILTER);
+chrome.webRequest.onErrorOccurred.addListener((d) => requestFinished(d, 0), REQUEST_FILTER);
+
+function watchResponses(tabId, expected, timeout = 15000) {
+  const slots = expected.map((e) => ({ e, got: null }));
+  return new Promise((resolve) => {
+    const finish = () => {
+      requestWatchers.delete(watcher);
+      clearTimeout(timer);
+      resolve(slots);
+    };
+    const watcher = (req) => {
+      if (req.tabId !== tabId) return;
+      const slot = slots.find((x) => !x.got && sameRequest(x.e, req));
+      if (slot) slot.got = req;
+      if (slots.every((x) => x.got)) finish();
+    };
+    const timer = setTimeout(finish, timeout);
+    requestWatchers.add(watcher);
+  });
+}
+
+function watchPopup(sourceTabId, timeout = 10000) {
+  return new Promise((resolve, reject) => {
+    const finish = (fn, value) => {
+      chrome.webNavigation.onCreatedNavigationTarget.removeListener(listener);
+      clearTimeout(timer);
+      fn(value);
+    };
+    const listener = (d) => d.sourceTabId === sourceTabId && finish(resolve, d.tabId);
+    const timer = setTimeout(() => finish(reject, new Error('no popup or new tab opened')), timeout);
+    chrome.webNavigation.onCreatedNavigationTarget.addListener(listener);
+  });
+}
+
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async (d) => {
+  const rec = await getRec();
+  const source = rec.recording && aliasOf(rec, d.sourceTabId);
+  if (!source) return;
+  const alias = `page${rec.nextPage ?? 1}`;
+  await chrome.storage.session.set({ rec: { ...rec, pages: { ...rec.pages, [d.tabId]: alias }, nextPage: (rec.nextPage ?? 1) + 1 } });
+  await mutateSteps((steps) => {
+    let j = steps.length - 1;
+    while (j >= 0 && (pageOf(steps[j]) !== source || !TRIGGERS.has(steps[j].action))) j--;
+    return j < 0 ? steps : steps.map((s, k) => (k === j ? { ...s, opensPage: alias } : s));
+  });
+});
 
 async function ensureOffscreen() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
@@ -276,15 +397,107 @@ async function runReplayStep(tabId, step, mode) {
       return { skipped: 'file uploads need real fixture files' };
     case 'assertScreenshot':
       return { skipped: 'screenshots are compared by Playwright only' };
+    case 'closePage':
+      await chrome.tabs.remove(tabId);
+      return {};
     case 'assertValue':
       if (step.sensitive) return { skipped: 'password comes from E2E_PASSWORD in the generated test' };
-      await pageOp(tabId, step, { kind: 'expect' });
-      return {};
+      return replayExpect(tabId, step);
     default:
       if (!step.action.startsWith('assert')) throw new Error(`replay does not support ${step.action}`);
-      await pageOp(tabId, step, { kind: 'expect' });
-      return {};
+      return replayExpect(tabId, step);
   }
+}
+
+const RETRY_MS = 30000;
+
+async function replayExpect(tabId, step) {
+  if (step.retry === 'wait') {
+    await pageOp(tabId, step, { kind: 'expect', timeout: RETRY_MS });
+    return {};
+  }
+  if (step.retry !== 'reload') {
+    await pageOp(tabId, step, { kind: 'expect' });
+    return {};
+  }
+  const deadline = Date.now() + RETRY_MS;
+  for (;;) {
+    await chrome.tabs.reload(tabId);
+    await settle(tabId);
+    try {
+      await pageOp(tabId, step, { kind: 'expect', timeout: 3000 });
+      return {};
+    } catch (err) {
+      if (Date.now() > deadline) throw err;
+    }
+  }
+}
+
+async function frameIds(tabId) {
+  return ((await chrome.webNavigation.getAllFrames({ tabId })) ?? [{ frameId: 0 }]).map((f) => f.frameId);
+}
+
+async function armDialogs(tabId, answers) {
+  for (const frameId of await frameIds(tabId)) {
+    await chrome.tabs.sendMessage(tabId, { type: 'dialog-arm', answers }, { frameId }).catch(() => {});
+  }
+}
+
+async function takeDialog(tabId, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    for (const frameId of await frameIds(tabId)) {
+      const res = await chrome.tabs.sendMessage(tabId, { type: 'dialog-take' }, { frameId }).catch(() => null);
+      if (res?.dialog) return res.dialog;
+    }
+    await sleep(100);
+  }
+  return null;
+}
+
+const describe = (r) => `${r.method} ${r.path}${r.operation ? ` (${r.operation})` : ''}`;
+
+async function runWithExtras(steps, i, tabs, modes) {
+  const step = steps[i];
+  const tabId = tabs[pageOf(step)];
+  if (!tabId) throw new Error(`${pageOf(step)} is not open`);
+
+  if (step.action === 'dialog') {
+    const seen = await takeDialog(tabId);
+    if (!seen) throw new Error(`no ${step.kind} dialog appeared`);
+    if ((seen.message ?? '') !== (step.message ?? '')) throw new Error(`dialog said ${JSON.stringify(seen.message)}`);
+    return {};
+  }
+
+  const dialogs = [];
+  for (let j = i + 1; steps[j]?.action === 'dialog'; j++) dialogs.push({ accept: steps[j].accept !== false, value: steps[j].value });
+  if (dialogs.length) await armDialogs(tabId, dialogs);
+  const popup = step.opensPage ? watchPopup(tabId) : null;
+  popup?.catch(() => {});
+  const responses = step.responses?.length ? watchResponses(tabId, step.responses) : null;
+
+  const outcome = await runReplayStep(tabId, step, modes[tabId]);
+
+  if (popup) {
+    const newTab = await popup;
+    tabs[step.opensPage] = newTab;
+    try {
+      await chrome.debugger.attach({ tabId: newTab }, '1.3');
+      modes[newTab] = 'cdp';
+    } catch {
+      modes[newTab] = 'synthetic';
+    }
+    await waitForPage(newTab);
+  }
+  if (step.action === 'closePage') {
+    delete modes[tabId];
+    delete tabs[pageOf(step)];
+  }
+  for (const { e, got } of (await responses) ?? []) {
+    if (!got) throw new Error(`no ${describe(e)} response within 15s`);
+    if (!got.status || got.status >= 400) throw new Error(`${describe(e)} failed with status ${got.status || 'network error'}`);
+  }
+  return outcome;
 }
 
 async function publishReplay(tabId, state) {
@@ -312,26 +525,37 @@ async function startReplay(tabId, { from = 0 } = {}) {
   } catch {
     mode = 'synthetic';
   }
+  const tabs = { page: tabId };
+  const modes = { [tabId]: mode };
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: true }).catch(() => {});
     for (const result of results.slice(from)) {
+      const step = steps[result.index];
+      if (step.page && !tabs[step.page]) {
+        result.status = 'skipped';
+        result.note = `${step.page} was opened before the replay start point`;
+        continue;
+      }
       result.status = 'running';
       await publishReplay(tabId, { running: true, mode, results });
       const started = Date.now();
       try {
-        const outcome = await runReplayStep(tabId, steps[result.index], mode);
+        const outcome = await runWithExtras(steps, result.index, tabs, modes);
         result.status = outcome.skipped ? 'skipped' : 'passed';
         result.note = outcome.skipped;
       } catch (err) {
         result.status = 'failed';
-        result.note = err.message;
+        result.note = step.soft ? `${err.message} (soft: replay kept going)` : err.message;
       }
       result.ms = Date.now() - started;
-      if (result.status === 'failed') break;
+      if (result.status === 'failed' && !step.soft) break;
     }
   } finally {
     replayRunning = false;
-    if (mode === 'cdp') await chrome.debugger.detach({ tabId }).catch(() => {});
+    for (const [id, m] of Object.entries(modes)) {
+      if (m === 'cdp') await chrome.debugger.detach({ tabId: Number(id) }).catch(() => {});
+    }
+    await armDialogs(tabId, []).catch(() => {});
     await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: false }).catch(() => {});
     await publishReplay(tabId, { running: false, mode, results });
   }
@@ -352,8 +576,14 @@ async function startRecording({ tabId, streamId }) {
   const options = await getOptions();
 
   await chrome.storage.session.set({
-    rec: { id: crypto.randomUUID(), recording: true, tabId, startUrl: tab.url, startedAt: Date.now(), video: !!streamId },
-    steps: [{ action: 'goto', url: tab.url, t: Date.now() }],
+    rec: {
+      id: crypto.randomUUID(), recording: true, tabId, pages: { [tabId]: 'page' }, nextPage: 1,
+      startUrl: tab.url, startedAt: Date.now(), video: !!streamId,
+    },
+    steps: [{
+      action: 'goto', url: tab.url, t: Date.now(),
+      clock: { time: new Date().toISOString(), timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    }],
     pointerFrameId: 0,
   });
 
@@ -377,6 +607,7 @@ async function showResultInPage(tabId) {
     dynamic: options.dynamic ?? true,
     uniqueText: !!options.uniqueText,
     testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
+    pinClock: !!options.pinClock,
   });
   await chrome.tabs.sendMessage(tabId, {
       type: 'show-result',
@@ -393,7 +624,9 @@ async function stopRecording({ showResult = false } = {}) {
 
   await chrome.storage.session.set({ rec: { ...rec, recording: false, stoppedAt: Date.now() } });
   await chrome.action.setBadgeText({ text: '' });
-  chrome.tabs.sendMessage(rec.tabId, { type: 'recording', on: false }).catch(() => {});
+  for (const tabId of Object.keys(rec.pages ?? { [rec.tabId]: 'page' })) {
+    chrome.tabs.sendMessage(Number(tabId), { type: 'recording', on: false }).catch(() => {});
+  }
 
   let videoSize = 0;
   if (rec.video) {
@@ -447,16 +680,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: true };
       case 'hello': {
         const rec = await getRec();
-        const recording = rec.recording && sender.tab?.id === rec.tabId;
+        const recording = !!(rec.recording && aliasOf(rec, sender.tab?.id));
         return { recording, options: recording ? await getOptions() : null };
       }
       case 'pointer-frame': {
         const rec = await getRec();
-        if (!rec.recording || sender.tab?.id !== rec.tabId) return { ok: false };
-        const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
-        if (pointerFrameId !== sender.frameId) {
-          chrome.tabs.sendMessage(rec.tabId, { type: 'pointer-left' }, { frameId: pointerFrameId }).catch(() => {});
-          await chrome.storage.session.set({ pointerFrameId: sender.frameId });
+        if (!rec.recording || !aliasOf(rec, sender.tab?.id)) return { ok: false };
+        const { pointerFrameId = 0, pointerTabId = rec.tabId } = await chrome.storage.session.get(['pointerFrameId', 'pointerTabId']);
+        if (pointerFrameId !== sender.frameId || pointerTabId !== sender.tab.id) {
+          chrome.tabs.sendMessage(pointerTabId, { type: 'pointer-left' }, { frameId: pointerFrameId }).catch(() => {});
+          await chrome.storage.session.set({ pointerFrameId: sender.frameId, pointerTabId: sender.tab.id });
         }
         return { ok: true };
       }
@@ -467,12 +700,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'recheck': {
         const rec = await getRec();
         if (!rec.recording) return { ok: false };
-        return { ok: true, ...(await recheckInputs(rec.tabId)) };
+        const tabId = aliasOf(rec, sender.tab?.id) ? sender.tab.id : (await chrome.storage.session.get('pointerTabId')).pointerTabId ?? rec.tabId;
+        return { ok: true, ...(await recheckInputs(tabId)) };
       }
       case 'step': {
         const rec = await getRec();
-        if (!rec.recording || sender.tab?.id !== rec.tabId) return { ok: false };
-        await mutateSteps((steps) => appendStep(steps, { ...msg.step, t: Date.now() }));
+        const alias = rec.recording && aliasOf(rec, sender.tab?.id);
+        if (!alias) return { ok: false };
+        const step = alias === 'page' ? msg.step : { ...msg.step, page: alias };
+        await mutateSteps((steps) => appendStep(steps, { ...step, t: Date.now() }));
         return { ok: true };
       }
       default:
@@ -489,7 +725,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.webNavigation.onCommitted.addListener(async (details) => {
   if (details.frameId !== 0) return;
   const rec = await getRec();
-  if (!rec.recording || details.tabId !== rec.tabId) return;
+  const alias = rec.recording && aliasOf(rec, details.tabId);
+  if (!alias) return;
+  const page = alias === 'page' ? {} : { page: alias };
 
   const typed =
     ['typed', 'auto_bookmark', 'generated', 'keyword'].includes(details.transitionType) ||
@@ -497,15 +735,22 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     details.transitionQualifiers.includes('forward_back');
 
   if (details.transitionType === 'reload') {
-    await mutateSteps((steps) => appendStep(steps, { action: 'reload', t: Date.now() }));
+    await mutateSteps((steps) => appendStep(steps, { action: 'reload', ...page, t: Date.now() }));
   } else if (typed) {
-    await mutateSteps((steps) => appendStep(steps, { action: 'goto', url: details.url, t: Date.now() }));
+    await mutateSteps((steps) => appendStep(steps, { action: 'goto', url: details.url, ...page, t: Date.now() }));
   }
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const rec = await getRec();
-  if (rec.recording && rec.tabId === tabId) await stopRecording();
+  if (!rec.recording) return;
+  if (rec.tabId === tabId) return stopRecording();
+  const alias = aliasOf(rec, tabId);
+  if (!alias) return;
+  const pages = { ...rec.pages };
+  delete pages[tabId];
+  await chrome.storage.session.set({ rec: { ...rec, pages } });
+  await mutateSteps((steps) => appendStep(steps, { action: 'closePage', page: alias, t: Date.now() }));
 });
 
 function typedFields(steps) {
@@ -514,16 +759,17 @@ function typedFields(steps) {
     if (!['fill', 'select', 'check', 'uncheck'].includes(s.action) || !s.selector || s.sensitive) continue;
     if (s.action === 'select' && Array.isArray(s.value)) continue;
     const frameSelectors = s.frameSelectors ?? [];
-    fields.set(JSON.stringify([frameSelectors, s.selector]), {
-      action: s.action, locator: s.locator, selector: s.selector, frameSelectors, value: s.value, label: s.field?.label,
+    fields.set(JSON.stringify([pageOf(s), frameSelectors, s.selector]), {
+      action: s.action, locator: s.locator, selector: s.selector, frameSelectors, value: s.value, label: s.field?.label, page: pageOf(s),
     });
   }
   return [...fields.values()];
 }
 
 async function recheckInputs(tabId) {
-  const { steps = [] } = await chrome.storage.session.get('steps');
-  const fields = typedFields(steps);
+  const [{ steps = [] }, rec] = await Promise.all([chrome.storage.session.get('steps'), getRec()]);
+  const alias = aliasOf(rec, tabId) ?? 'page';
+  const fields = typedFields(steps).filter((f) => f.page === alias);
   const frames = fields.length ? (await chrome.webNavigation.getAllFrames({ tabId })) ?? [] : [];
   const replies = await Promise.all(frames.map((f) =>
     chrome.tabs.sendMessage(tabId, { type: 'recheck', fields }, { frameId: f.frameId }).catch(() => null),
@@ -540,12 +786,12 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (assertKinds[command]) {
     if (!rec.recording) return;
     const kind = assertKinds[command];
-    const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
-    chrome.tabs.sendMessage(rec.tabId, { type: 'assert', kind }, { frameId: pointerFrameId }).catch(() => {});
+    const { pointerFrameId = 0, pointerTabId = rec.tabId } = await chrome.storage.session.get(['pointerFrameId', 'pointerTabId']);
+    chrome.tabs.sendMessage(pointerTabId, { type: 'assert', kind }, { frameId: pointerFrameId }).catch(() => {});
     return;
   }
   if (command === 'recheck-inputs') {
-    if (rec.recording) await recheckInputs(rec.tabId);
+    if (rec.recording) await recheckInputs((await chrome.storage.session.get('pointerTabId')).pointerTabId ?? rec.tabId);
     return;
   }
   if (command !== 'toggle-recording') return;

@@ -126,12 +126,66 @@ await expect(page.getByLabel('Priority')).toHaveValue(data.priority);
 await expect(page.getByRole('radio', { name: 'Large' })).toBeChecked();
 ```
 
+The rechecks are soft assertions (`expect.soft`), so the test checks every field and reports all the ones that changed, instead of stopping at the first.
+
 You get the answer straight away as well: a toast lists each field with ✓, or ✗ with what you typed and what the field holds now, and changed fields flash red. The assertion is recorded with the typed value either way, so the generated test fails on the same bug.
 
 - The last value per field counts. In a radio group only the radio you picked last is checked.
 - Password fields are skipped. Fields that aren't on the current page (or are hidden) are reported as "not on this page" and get no assertion.
 - With dynamic tests on, the assertions use the same `data.*` values as the fills, so `E2E_DATA` overrides carry through.
 - Works across iframes: each frame rechecks its own fields.
+
+### Saves, dialogs, new tabs, time and slow updates
+
+**Waiting for saves.** When a click or Enter sends a request that changes data (a GraphQL mutation, or a POST/PUT/PATCH/DELETE), the test waits for that response and checks it succeeded. GraphQL reads and analytics/telemetry calls are ignored.
+
+```ts
+const updateJobResponse = page.waitForResponse((r) => r.url().includes('/graphql') && r.request().method() === 'POST' && r.request().postDataJSON()?.operationName === 'UpdateJob');
+await page.getByRole('button', { name: 'Save job' }).click();
+expect((await updateJobResponse).status()).toBeLessThan(400);
+expect((await (await updateJobResponse).json()).errors).toBeUndefined();
+```
+
+The editor lists each wait under ✎ with a **Remove** button. In-browser replay checks the status code too, but it can't read the response body, so GraphQL `errors` are only caught by Playwright.
+
+**Dialogs.** Native `alert`/`confirm`/`prompt` dialogs are recorded with your answer. The handler is registered before the click that opens the dialog, as Playwright requires:
+
+```ts
+page.once('dialog', async (dialog) => {
+  await dialog.accept();
+  expect(dialog.message()).toBe(`Delete ${data.jobName}?`);
+});
+await page.getByRole('button', { name: 'Delete job' }).click();
+```
+
+Custom modals (like Breeze dialogs) are ordinary page elements and are recorded as clicks.
+
+**New tabs and popups.** A click that opens a new tab is followed: recording carries on in the new tab as `page1`, `page2`… and closing it records `page1.close()`. Video only covers the tab you started in.
+
+```ts
+const page1Promise = page.waitForEvent('popup');
+await page.getByRole('link', { name: 'Open details' }).click();
+page1 = await page1Promise;
+await expect(page1.getByRole('heading')).toHaveText(`${data.jobName} details`);
+```
+
+**Pinned date and time zone.** Tick **Pin date and time zone to when you recorded** in the popup and the test starts at the moment you recorded, in your time zone. Schedule and calendar screens then show the same days on every run and in CI. Time still moves forward from that moment, so timers and debounced inputs keep working. In-browser replay uses the real clock.
+
+```ts
+test.use({ timezoneId: 'Australia/Brisbane' });
+await page.clock.install({ time: new Date('2026-12-03T00:46:13.000Z') });
+```
+
+**Slow updates.** If you reload the page two or more times in a row and then add an assertion, the recorder takes it that you were waiting for something to sync. It writes a single assertion that keeps reloading for up to 30 s:
+
+```ts
+await expect(async () => {
+  await page.reload();
+  await expect(page.getByRole('listitem')).toHaveText(data.jobName);
+}).toPass({ timeout: 30_000 });
+```
+
+In the step editor, every assertion has **Retry** (no / wait up to 30 s / reload until it passes) and **Soft** (keep going if it fails) options.
 
 ### Dynamic tests
 
@@ -249,7 +303,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard suites
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced suites
 ```
 
 ## Limitations
@@ -258,3 +312,4 @@ cd e2e && npm install && npx playwright install chromium && npm run verify   # r
 - Locators are unique when recorded. Text that also appears elsewhere later (e.g. a status name that's also a badge) can become ambiguous on replay. A `data-testid` in the app is the robust fix.
 - Hover detection is heuristic. Turn it off in the popup if a page animates constantly.
 - File uploads emit a `setInputFiles` with the original file names. Point those at real fixtures.
+- Response waits match a request by path, method and GraphQL operation name. Batched GraphQL requests are matched by path and method only.

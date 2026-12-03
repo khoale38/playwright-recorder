@@ -1031,7 +1031,7 @@
   }
 
   function recheckStep(field, el) {
-    const base = { locator: field.locator, selector: field.selector };
+    const base = { locator: field.locator, selector: field.selector, soft: true };
     if (field.action === 'check' || field.action === 'uncheck') {
       const expected = field.action === 'check';
       return { step: { ...base, action: 'assertChecked', value: expected }, ok: el.checked === expected, actual: el.checked ? 'checked' : 'unchecked' };
@@ -1362,11 +1362,11 @@
     }
   }
 
-  async function runExpect(step) {
+  async function runExpect(step, timeout = REPLAY_TIMEOUT) {
     const pw = replayEngine();
     if (step.action === 'assertAriaSnapshot') {
       const el = await waitForTarget(step.selector, { visible: false });
-      const deadline = Date.now() + REPLAY_TIMEOUT;
+      const deadline = Date.now() + timeout;
       for (;;) {
         const received = pw.ariaSnapshot(el, { mode: 'codegen' }).trim();
         if (received === step.value.trim()) return {};
@@ -1378,7 +1378,7 @@
     const isArray = spec.expression === 'to.have.count';
     const pageLevel = spec.expression === 'to.have.url' || spec.expression === 'to.have.title';
     const parsed = step.selector && !pageLevel ? pw.parseSelector(step.selector) : null;
-    const deadline = Date.now() + REPLAY_TIMEOUT;
+    const deadline = Date.now() + timeout;
     for (;;) {
       const found = parsed ? pw.querySelectorAll(parsed, document) : [];
       if (!isArray && !pageLevel && found.length > 1) throw new Error(`strict mode violation: locator matches ${found.length} elements`);
@@ -1443,7 +1443,7 @@
         return {};
       }
       case 'expect':
-        return runExpect(step);
+        return runExpect(step, op.timeout);
       case 'synthetic': {
         const el = await waitForTarget(selector);
         if (step.action === 'hover') el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true }));
@@ -1468,7 +1468,7 @@
   function askFrame(frameEl, frameSelectors, op, step) {
     return new Promise((resolve, reject) => {
       const id = Math.random().toString(36).slice(2);
-      const timer = setTimeout(() => finish({ error: 'iframe did not answer' }), REPLAY_TIMEOUT * 3);
+      const timer = setTimeout(() => finish({ error: 'iframe did not answer' }), Math.max(REPLAY_TIMEOUT * 3, (op.timeout ?? 0) + 5000));
       function finish(data) {
         removeEventListener('message', onReply);
         clearTimeout(timer);
@@ -1597,6 +1597,20 @@
     updateBadge();
   }
 
+  const replayDialogs = [];
+  document.addEventListener('__pwrec_dialog', (e) => {
+    let dialog;
+    try {
+      dialog = JSON.parse(e.detail);
+    } catch {
+      return;
+    }
+    if (dialog.replayed) replayDialogs.push(dialog);
+    else if (recording) {
+      send({ action: 'dialog', kind: dialog.kind, message: dialog.message, accept: dialog.accept, ...(dialog.value === undefined ? {} : { value: dialog.value }) });
+    }
+  });
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'ping') sendResponse({ ok: true });
     else if (msg.type === 'show-result') {
@@ -1610,6 +1624,12 @@
       if (recording && msg.kind === 'menu') openPicker(elementUnderPointer(), pointer?.x ?? 0, pointer?.y ?? 0);
       else if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
       sendResponse({ ok: true });
+    } else if (msg.type === 'dialog-arm') {
+      document.dispatchEvent(new CustomEvent('__pwrec_arm_dialog', { detail: JSON.stringify(msg.answers ?? []) }));
+      replayDialogs.length = 0;
+      sendResponse({ ok: true });
+    } else if (msg.type === 'dialog-take') {
+      sendResponse({ dialog: replayDialogs.shift() ?? null });
     } else if (msg.type === 'recheck') {
       recheckFields(msg.fields).then((results) => sendResponse({ results })).catch(() => sendResponse({ results: [] }));
       return true;

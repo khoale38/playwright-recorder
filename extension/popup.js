@@ -7,6 +7,7 @@ const DEFAULT_OPTIONS = {
   hover: true,
   dynamic: true,
   uniqueText: false,
+  pinClock: false,
   testName: 'recorded flow',
   testIdAttributes: 'data-testid, data-test-id, data-test, data-cy, data-qa',
 };
@@ -38,6 +39,7 @@ function render() {
         dynamic: options.dynamic,
         uniqueText: options.uniqueText,
         testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
+        pinClock: options.pinClock,
       })
     : '// Press "Start recording", then interact with the page.';
   for (const id of ['copy', 'download', 'clear', 'edit']) $(id).disabled = !steps.length;
@@ -59,6 +61,7 @@ async function saveOptions() {
     hover: $('optHover').checked,
     dynamic: $('optDynamic').checked,
     uniqueText: $('optUnique').checked,
+    pinClock: $('optPinClock').checked,
   };
   await chrome.storage.local.set({ options });
   render();
@@ -109,8 +112,9 @@ async function init() {
   $('optHover').checked = options.hover;
   $('optDynamic').checked = options.dynamic;
   $('optUnique').checked = options.uniqueText;
+  $('optPinClock').checked = options.pinClock;
 
-  for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
+  for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique', 'optPinClock']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
   $('dashboard').addEventListener('click', async () => {
