@@ -266,35 +266,3 @@ export function stepCodes(steps) {
   const ctx = makeContext(steps, { dynamic: false });
   return steps.map((step, i) => stepLines(step, i, ctx).join(' ').replace(/^await /, ''));
 }
-
-export function applyInputs(steps, changes) {
-  let next = steps.map((s) => ({ ...s }));
-  for (const [key, newValue] of Object.entries(changes)) {
-    const i = Number(key);
-    const old = next[i]?.value;
-    if (typeof old !== 'string' || old === newValue) continue;
-    next[i] = { ...next[i], value: newValue };
-    if (old.length < MIN_SUBSTITUTION_LENGTH) continue;
-    const pattern = new RegExp(wholeValue(old).source, 'g');
-    const swap = (escape) => (v) => (typeof v === 'string' ? v.replace(pattern, () => escape(newValue)) : v);
-    const plain = swap((s) => s);
-    const inLocator = swap((s) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-    const inSelector = swap((s) => JSON.stringify(s).slice(1, -1));
-    next = next.map((s, j) =>
-      j <= i
-        ? s
-        : {
-            ...s,
-            value: Array.isArray(s.value) ? s.value : plain(s.value),
-            locator: inLocator(s.locator),
-            selector: inSelector(s.selector),
-            target: inLocator(s.target),
-            targetSelector: inSelector(s.targetSelector),
-            frame: s.frame?.map(inLocator),
-            frameSelectors: s.frameSelectors?.map(inSelector),
-            alternatives: s.alternatives?.map((a) => ({ ...a, locator: inLocator(a.locator), selector: inSelector(a.selector) })),
-          },
-    );
-  }
-  return next;
-}
