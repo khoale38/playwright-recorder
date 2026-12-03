@@ -163,7 +163,7 @@ When the extension is loaded unpacked, it reloads itself whenever its files chan
 
 - **How it works:** the background worker fingerprints its own source files every 1.5 s, plus a 30-second alarm while Chrome would otherwise let it sleep. On a change it calls `chrome.runtime.reload()`.
 - **Open tabs:** the recorder is injected again into open tabs, and any copy left over from the old version removes itself, so pages don't need refreshing.
-- **Recordings:** a reload clears the recording state, so it waits until the current recording stops.
+- **Timing:** a reload clears the recording state, so it waits until no recording or replay is running and the extension has been idle for 3 s. A change never lands in the middle of what you're doing.
 - **Store builds:** Chrome Web Store installs (which have an `update_url`) never do this.
 
 Playwright-launched Chromium can't reload command-line-loaded extensions, so auto-reload isn't covered by `npm run verify`.
