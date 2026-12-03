@@ -42,6 +42,10 @@ async function sourceFingerprint() {
 }
 
 let checkingSources = false;
+let lastActivity = Date.now();
+let replayRunning = false;
+const RELOAD_IDLE_MS = 3000;
+
 async function reloadIfSourcesChanged() {
   if (checkingSources) return;
   checkingSources = true;
@@ -49,7 +53,9 @@ async function reloadIfSourcesChanged() {
     const fingerprint = await sourceFingerprint();
     const { sourceFingerprint: baseline } = await chrome.storage.session.get('sourceFingerprint');
     if (!baseline) await chrome.storage.session.set({ sourceFingerprint: fingerprint });
-    else if (fingerprint !== baseline && !(await getRec()).recording) chrome.runtime.reload();
+    else if (fingerprint !== baseline && Date.now() - lastActivity > RELOAD_IDLE_MS && !replayRunning && !(await getRec()).recording) {
+      chrome.runtime.reload();
+    }
   } finally {
     checkingSources = false;
   }
@@ -241,8 +247,6 @@ async function runReplayStep(tabId, step, mode) {
   }
 }
 
-let replayRunning = false;
-
 async function publishReplay(tabId, state) {
   await chrome.storage.session.set({ replay: { ...state, tabId } });
   await chrome.tabs.sendMessage(tabId, { type: 'replay-progress', ...state }, { frameId: 0 }).catch(() => {});
@@ -355,6 +359,7 @@ async function stopRecording({ showResult = false } = {}) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  lastActivity = Date.now();
   if (msg.target === 'offscreen') return false;
 
   const handle = async () => {
@@ -435,6 +440,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
+  lastActivity = Date.now();
   const rec = await getRec();
   const assertKinds = { 'assert-visible': 'visible', 'assert-hidden': 'hidden', 'assert-menu': 'menu' };
   if (assertKinds[command]) {
