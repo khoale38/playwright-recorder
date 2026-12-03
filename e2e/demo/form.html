@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Edit job</title>
+  <style>body{font:15px system-ui,sans-serif;margin:24px}label,fieldset{display:block;margin:10px 0}</style>
+</head>
+<body>
+  <h1>Edit job</h1>
+  <form id="job" autocomplete="off">
+    <label>Job name <input id="jobName" /></label>
+    <label>Notes <textarea id="notes"></textarea></label>
+    <label>Priority <select id="priority"><option value="low">Low</option><option value="high">High</option></select></label>
+    <fieldset>
+      <legend>Size</legend>
+      <label><input type="radio" name="size" value="s" /> Small</label>
+      <label><input type="radio" name="size" value="m" /> Medium</label>
+      <label><input type="radio" name="size" value="l" /> Large</label>
+    </fieldset>
+    <label><input type="checkbox" id="urgent" /> Urgent</label>
+    <label>PIN <input id="pin" type="password" /></label>
+    <button type="button" id="save">Save</button>
+    <p id="status" role="status"></p>
+  </form>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const form = $('job');
+    const saved = JSON.parse(localStorage.getItem('job') || 'null');
+    if (saved) {
+      $('jobName').value = saved.jobName;
+      // The demo's deliberate bug: notes come back cut to 5 characters unless the server marks the build fixed.
+      $('notes').value = window.NOTES_FIXED ? saved.notes : saved.notes.slice(0, 5);
+      $('priority').value = saved.priority;
+      $('urgent').checked = saved.urgent;
+      if (saved.size) form.querySelector(`[name=size][value=${saved.size}]`).checked = true;
+    }
+    $('save').addEventListener('click', () => {
+      localStorage.setItem('job', JSON.stringify({
+        jobName: $('jobName').value,
+        notes: $('notes').value,
+        priority: $('priority').value,
+        urgent: $('urgent').checked,
+        size: form.querySelector('[name=size]:checked')?.value,
+      }));
+      $('status').textContent = 'Saved';
+    });
+  </script>
+</body>
+</html>

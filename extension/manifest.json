@@ -54,6 +54,9 @@
     },
     "assert-menu": {
       "description": "Open the assertion picker for the element under the cursor"
+    },
+    "recheck-inputs": {
+      "description": "Recheck that every field you typed into still holds what you typed"
     }
   }
 }

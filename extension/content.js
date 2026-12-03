@@ -161,7 +161,7 @@
     e.source.postMessage({ [FRAME_MSG]: 'path', id: e.data.id, path, selectors }, '*');
   });
 
-  function send(step) {
+  function send(step, { quiet = false } = {}) {
     lastHoverLocator = step.action === 'hover' ? step.locator : null;
     const withSelectors = {
       ...step,
@@ -175,7 +175,7 @@
       if (el?.isConnected && pw && !['assertCount', 'assertAriaSnapshot'].includes(step.action)) {
         withSelectors.alternatives = alternativesFor(el, pw, withSelectors.selector);
       }
-      if (withSelectors.health.level === 'warn') toast(`⚠ ${step.locator}: ${withSelectors.health.reasons[0]}`);
+      if (withSelectors.health.level === 'warn' && !quiet) toast(`⚠ ${step.locator}: ${withSelectors.health.reasons[0]}`);
     }
     framePath()
       .then(({ locators, selectors }) => {
@@ -648,6 +648,9 @@
         .toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);max-width:min(640px,90vw);padding:8px 12px;
           border-radius:8px;background:#3c2a00;color:#fde293;font:12px/1.4 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)}
         .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
+        .flash.bad{outline-color:#d93025;animation-duration:2.5s}
+        .toast.result{white-space:pre-line;background:#0d3b1e;color:#ceead6}
+        .toast.result.bad{background:#5c1a14;color:#fad2cf}
         @keyframes f{to{opacity:0}}
       </style>
       ${isTop ? '<div class="badge">● REC<span class="hint"></span></div>' : ''}
@@ -663,13 +666,14 @@
     overlay = null;
   }
 
-  function toast(message) {
+  function toast(message, { className = '', ms = 4500 } = {}) {
     if (!overlay) return;
+    if (className) overlay.root.querySelectorAll('.toast.result').forEach((t) => t.remove());
     const el = document.createElement('div');
-    el.className = 'toast';
+    el.className = `toast ${className}`.trim();
     el.textContent = message;
     overlay.root.appendChild(el);
-    setTimeout(() => el.remove(), 4500);
+    setTimeout(() => el.remove(), ms);
   }
 
   function ripple(x, y, cls = '') {
@@ -682,14 +686,14 @@
     setTimeout(() => r.remove(), 600);
   }
 
-  function flash(el) {
+  function flash(el, bad = false) {
     if (!overlay) return;
     const rect = el.getBoundingClientRect();
     const f = document.createElement('div');
-    f.className = 'flash';
+    f.className = bad ? 'flash bad' : 'flash';
     Object.assign(f.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
     overlay.root.appendChild(f);
-    setTimeout(() => f.remove(), 900);
+    setTimeout(() => f.remove(), bad ? 2600 : 900);
   }
 
 
@@ -699,6 +703,7 @@
     const parts = ['Alt+click: text', 'Alt+Shift+click: more'];
     if (keys['assert-visible']) parts.push(`${keys['assert-visible']}: visible`);
     if (keys['assert-hidden']) parts.push(`${keys['assert-hidden']}: hidden`);
+    if (keys['recheck-inputs']) parts.push(`${keys['recheck-inputs']}: recheck typed values`);
     if (!keys['assert-visible'] && !keys['assert-hidden']) parts.push('bind visible/hidden keys in chrome://extensions/shortcuts');
     if (pendingHidden.size) parts.push(`waiting for ${pendingHidden.size} to hide`);
     overlay.hint.textContent = parts.join(' · ');
@@ -967,8 +972,11 @@
 
     const choose = (option) => {
       if (!option) return;
-      send(option.step);
-      flash(target);
+      if (option.run) option.run();
+      else {
+        send(option.step);
+        flash(target);
+      }
       closePicker();
     };
     const render = () => {
@@ -1009,12 +1017,68 @@
     });
 
     render();
+    chrome.runtime.sendMessage({ type: 'recheck-count' }).then(({ count } = {}) => {
+      if (!count || picker?.el !== el) return;
+      options.push({ label: `recheck all ${count} typed field${count === 1 ? '' : 's'}`, run: () => chrome.runtime.sendMessage({ type: 'recheck' }).catch(() => {}) });
+      input.dispatchEvent(new Event('input'));
+    }).catch(() => {});
     const box = el.getBoundingClientRect();
     el.style.left = `${Math.max(8, Math.min(x, innerWidth - box.width - 8))}px`;
     el.style.top = `${y + box.height + 12 > innerHeight ? Math.max(8, y - box.height - 8) : y + 8}px`;
     picker = { el, target };
     flash(target);
     input.focus();
+  }
+
+  function recheckStep(field, el) {
+    const base = { locator: field.locator, selector: field.selector };
+    if (field.action === 'check' || field.action === 'uncheck') {
+      const expected = field.action === 'check';
+      return { step: { ...base, action: 'assertChecked', value: expected }, ok: el.checked === expected, actual: el.checked ? 'checked' : 'unchecked' };
+    }
+    if (el.isContentEditable) {
+      return { step: { ...base, action: 'assertText', value: field.value }, ok: norm(el.innerText) === norm(field.value), actual: el.innerText };
+    }
+    return { step: { ...base, action: 'assertValue', value: field.value }, ok: el.value === field.value, actual: el.value };
+  }
+
+  async function recheckFields(fields) {
+    const pw = playwrightEngine();
+    if (!recording || !pw) return [];
+    const here = JSON.stringify((await framePath()).selectors);
+    const found = [];
+    for (const field of fields) {
+      if (JSON.stringify(field.frameSelectors) !== here) continue;
+      let matches;
+      try {
+        matches = pw.querySelectorAll(pw.parseSelector(field.selector), document);
+      } catch {
+        continue;
+      }
+      if (matches.length === 1 && pw.utils.isElementVisible(matches[0])) found.push({ field, el: matches[0] });
+    }
+    const radioGroup = ({ el }) => el.type === 'radio' && el.name ? `${[...document.forms].indexOf(el.form)}|${el.name}` : null;
+    const lastInGroup = new Map(found.filter(radioGroup).map((f) => [radioGroup(f), f]));
+    const results = [];
+    for (const f of found) {
+      const group = radioGroup(f);
+      if (group && lastInGroup.get(group) !== f) continue;
+      const { step, ok, actual } = recheckStep(f.field, f.el);
+      send(step, { quiet: true });
+      flash(f.el, !ok);
+      results.push({ label: f.field.label || f.field.locator, ok, actual, expected: String(step.value) });
+    }
+    return results;
+  }
+
+  function showRecheckSummary(total, results) {
+    if (!total) return toast('Nothing typed yet to recheck.');
+    if (!results.length) return toast(`None of the ${total} field${total === 1 ? '' : 's'} you typed into ${total === 1 ? 'is' : 'are'} on this page.`);
+    const bad = results.filter((r) => !r.ok);
+    const lines = results.map((r) => r.ok ? `✓ ${clip(r.label, 40)}` : `✗ ${clip(r.label, 40)}: typed "${clip(r.expected, 30)}", now "${clip(r.actual, 30)}"`);
+    const missing = total - results.length;
+    const head = `Rechecked ${results.length} field${results.length === 1 ? '' : 's'}${bad.length ? `, ${bad.length} changed` : ', all match'}${missing ? ` · ${missing} not on this page` : ''}`;
+    toast([head, ...lines].join('\n'), { className: bad.length ? 'result bad' : 'result', ms: bad.length ? 9000 : 5000 });
   }
 
   function recordAssertion(node) {
@@ -1158,7 +1222,7 @@
     change(e) {
       const el = deepTarget(e);
       if (isCheckable(el)) {
-        send({ action: el.checked || el.type === 'radio' ? 'check' : 'uncheck', locator: locatorFor(el) });
+        send({ action: el.checked || el.type === 'radio' ? 'check' : 'uncheck', locator: locatorFor(el), field: fieldInfo(el) });
       } else if (el.tagName === 'SELECT') {
         const values = [...el.selectedOptions].map((o) => o.value);
         send({ action: 'select', locator: locatorFor(el), value: el.multiple ? values : values[0], field: fieldInfo(el) });
@@ -1545,6 +1609,12 @@
     } else if (msg.type === 'assert') {
       if (recording && msg.kind === 'menu') openPicker(elementUnderPointer(), pointer?.x ?? 0, pointer?.y ?? 0);
       else if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
+      sendResponse({ ok: true });
+    } else if (msg.type === 'recheck') {
+      recheckFields(msg.fields).then((results) => sendResponse({ results })).catch(() => sendResponse({ results: [] }));
+      return true;
+    } else if (msg.type === 'recheck-summary') {
+      showRecheckSummary(msg.total, msg.results);
       sendResponse({ ok: true });
     } else if (msg.type === 'replay-mode') {
       replaying = msg.on;

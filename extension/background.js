@@ -420,6 +420,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         return { ok: true };
       }
+      case 'recheck-count': {
+        const { steps = [] } = await chrome.storage.session.get('steps');
+        return { count: typedFields(steps).length };
+      }
+      case 'recheck': {
+        const rec = await getRec();
+        if (!rec.recording) return { ok: false };
+        return { ok: true, ...(await recheckInputs(rec.tabId)) };
+      }
       case 'step': {
         const rec = await getRec();
         if (!rec.recording || sender.tab?.id !== rec.tabId) return { ok: false };
@@ -459,6 +468,31 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (rec.recording && rec.tabId === tabId) await stopRecording();
 });
 
+function typedFields(steps) {
+  const fields = new Map();
+  for (const s of steps) {
+    if (!['fill', 'select', 'check', 'uncheck'].includes(s.action) || !s.selector || s.sensitive) continue;
+    if (s.action === 'select' && Array.isArray(s.value)) continue;
+    const frameSelectors = s.frameSelectors ?? [];
+    fields.set(JSON.stringify([frameSelectors, s.selector]), {
+      action: s.action, locator: s.locator, selector: s.selector, frameSelectors, value: s.value, label: s.field?.label,
+    });
+  }
+  return [...fields.values()];
+}
+
+async function recheckInputs(tabId) {
+  const { steps = [] } = await chrome.storage.session.get('steps');
+  const fields = typedFields(steps);
+  const frames = fields.length ? (await chrome.webNavigation.getAllFrames({ tabId })) ?? [] : [];
+  const replies = await Promise.all(frames.map((f) =>
+    chrome.tabs.sendMessage(tabId, { type: 'recheck', fields }, { frameId: f.frameId }).catch(() => null),
+  ));
+  const results = replies.flatMap((r) => r?.results ?? []);
+  await chrome.tabs.sendMessage(tabId, { type: 'recheck-summary', total: fields.length, results }, { frameId: 0 }).catch(() => {});
+  return { total: fields.length, results };
+}
+
 chrome.commands.onCommand.addListener(async (command, tab) => {
   lastActivity = Date.now();
   const rec = await getRec();
@@ -468,6 +502,10 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     const kind = assertKinds[command];
     const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
     chrome.tabs.sendMessage(rec.tabId, { type: 'assert', kind }, { frameId: pointerFrameId }).catch(() => {});
+    return;
+  }
+  if (command === 'recheck-inputs') {
+    if (rec.recording) await recheckInputs(rec.tabId);
     return;
   }
   if (command !== 'toggle-recording') return;

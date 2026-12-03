@@ -17,9 +17,10 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
    - **Alt+Shift+click**: open the **assertion picker**, a filterable menu of every assertion that fits the element right now. Type to filter, ↑/↓ and Enter to pick, Esc to close.
    - **Your "visible" shortcut**: assert it's visible (`toBeVisible()`).
    - **Your "hidden" shortcut**: assert it disappears (`toBeHidden()`). The element gets a dashed orange outline, and the step is recorded at the moment it hides, so it lands after the click that hid it. Press again on the same element to cancel.
+   - **Your "recheck" shortcut**: check that every field you typed into still holds what you typed (see [Recheck typed values](#recheck-typed-values)).
 4. Open the popup → **Stop**. Copy or download the `.spec.ts`, and download the `.webm` video.
 
-The visible/hidden shortcuts have **no default keys**. Bind your own at `chrome://extensions/shortcuts` (the popup links there, and the REC badge shows your current keys). `Alt+Shift+R` toggles recording without video and can be rebound there too.
+The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at `chrome://extensions/shortcuts` (the popup links there, and the REC badge shows your current keys). `Alt+Shift+R` toggles recording without video and can be rebound there too.
 
 ## What gets recorded
 
@@ -99,6 +100,26 @@ Alt+Shift+click (or your "assertion picker" shortcut) lists only what applies to
 | page URL / page title | `expect(page).toHaveURL(/\/path/)` / `toHaveTitle()` |
 
 Containers used for counts and snapshots get a locator that doesn't depend on their text (e.g. `getByRole('table')`), so the assertion doesn't break when the rows change.
+
+### Recheck typed values
+
+For "does it actually save?" checks: fill a form, save it, reload or reopen it, then press your **recheck** shortcut (or pick **recheck all N typed fields** at the bottom of the assertion picker). Every field you typed into, selected or ticked during the recording that is on the page now gets an assertion with the value you entered:
+
+```ts
+await page.getByRole('button', { name: 'Save' }).click();
+await page.reload();
+await expect(page.getByRole('textbox', { name: 'Job name' })).toHaveValue(data.jobName);
+await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveValue(data.notes);
+await expect(page.getByLabel('Priority')).toHaveValue(data.priority);
+await expect(page.getByRole('radio', { name: 'Large' })).toBeChecked();
+```
+
+You get the answer straight away as well: a toast lists each field with ✓, or ✗ with what you typed and what the field holds now, and changed fields flash red. The assertion is recorded with the typed value either way, so the generated test fails on the same bug.
+
+- The last value per field counts. In a radio group only the radio you picked last is checked.
+- Password fields are skipped. Fields that aren't on the current page (or are hidden) are reported as "not on this page" and get no assertion.
+- With dynamic tests on, the assertions use the same `data.*` values as the fills, so `E2E_DATA` overrides carry through.
+- Works across iframes: each frame rechecks its own fields.
 
 ### Dynamic tests
 
@@ -216,7 +237,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay suite, then the step editor suite
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay suite, step editor suite, recheck suite
 ```
 
 ## Limitations

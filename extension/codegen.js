@@ -122,6 +122,10 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
       return `page.${frames}${dynamicLocator(code, known(i))}`;
     },
     text: (raw, i) => (dynamic ? dynamicLiteral(raw, known(i)) : q(raw)),
+    value: (raw, i) => {
+      const exact = dynamic && known(i).find((e) => e.value === raw);
+      return exact ? `data.${exact.key}` : dynamic ? dynamicLiteral(raw, known(i)) : q(raw);
+    },
     input: (step, i) => (byIndex.has(i) ? `data.${byIndex.get(i).key}` : q(step.value)),
     url: (url) => (origin && url.startsWith(origin) ? q(url.slice(origin.length) || '/') : q(url)),
     urlMatcher: (url) => {
@@ -174,7 +178,7 @@ function stepLines(step, i, ctx) {
       if (/(^|\.)getByText\([^)]*\)$/.test(step.locator)) return [`await expect(${loc}).toBeVisible();`];
       return [`await expect(${loc}).toHaveText(${ctx.text(step.value, i)});`];
     case 'assertValue':
-      return [`await expect(${loc}).toHaveValue(${step.sensitive ? SECRET : ctx.text(step.value, i)});`];
+      return [`await expect(${loc}).toHaveValue(${step.sensitive ? SECRET : ctx.value(step.value, i)});`];
     case 'assertChecked':
       return [`await expect(${loc}).${step.value ? '' : 'not.'}toBeChecked();`];
     case 'assertVisible':
