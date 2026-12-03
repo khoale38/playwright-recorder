@@ -140,7 +140,7 @@ async function init() {
     if (changes.rec) refreshVideoButton();
   });
 
-  const keyIds = { 'assert-visible': 'keyVisible', 'assert-hidden': 'keyHidden', 'toggle-recording': 'keyToggle' };
+  const keyIds = { 'assert-visible': 'keyVisible', 'assert-hidden': 'keyHidden', 'assert-menu': 'keyMenu', 'toggle-recording': 'keyToggle' };
   for (const c of await chrome.commands.getAll()) {
     if (keyIds[c.name]) $(keyIds[c.name]).textContent = c.shortcut || '(not set)';
   }

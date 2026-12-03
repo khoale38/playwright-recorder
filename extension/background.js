@@ -189,9 +189,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   const rec = await getRec();
-  if (command === 'assert-visible' || command === 'assert-hidden') {
+  const assertKinds = { 'assert-visible': 'visible', 'assert-hidden': 'hidden', 'assert-menu': 'menu' };
+  if (assertKinds[command]) {
     if (!rec.recording) return;
-    const kind = command === 'assert-hidden' ? 'hidden' : 'visible';
+    const kind = assertKinds[command];
     const { pointerFrameId = 0 } = await chrome.storage.session.get('pointerFrameId');
     chrome.tabs.sendMessage(rec.tabId, { type: 'assert', kind }, { frameId: pointerFrameId }).catch(() => {});
     return;

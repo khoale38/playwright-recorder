@@ -104,6 +104,8 @@ function dynamicLocator(code, entries) {
   );
 }
 
+const regexLiteral = (s) => `/${escapeRegExp(s).replace(/\//g, '\\/')}/`;
+
 function makeContext(steps, { dynamic, uniqueText, startUrl }) {
   const data = dynamic ? extractData(steps, { uniqueText }) : [];
   const byIndex = new Map(data.map((e) => [e.index, e]));
@@ -122,6 +124,10 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
     text: (raw, i) => (dynamic ? dynamicLiteral(raw, known(i)) : q(raw)),
     input: (step, i) => (byIndex.has(i) ? `data.${byIndex.get(i).key}` : q(step.value)),
     url: (url) => (origin && url.startsWith(origin) ? q(url.slice(origin.length) || '/') : q(url)),
+    urlMatcher: (url) => {
+      if (!origin || !url.startsWith(origin)) return q(url);
+      return regexLiteral(new URL(url).pathname);
+    },
   };
 }
 
@@ -175,6 +181,38 @@ function stepLines(step, i, ctx) {
       return [`await expect(${loc}).toBeVisible();`];
     case 'assertHidden':
       return [`await expect(${loc}).toBeHidden();`];
+    case 'assertContainsText':
+      return [`await expect(${loc}).toContainText(${ctx.text(step.value, i)});`];
+    case 'assertEnabled':
+      return [`await expect(${loc}).toBeEnabled();`];
+    case 'assertDisabled':
+      return [`await expect(${loc}).toBeDisabled();`];
+    case 'assertEditable':
+      return [`await expect(${loc}).toBeEditable();`];
+    case 'assertFocused':
+      return [`await expect(${loc}).toBeFocused();`];
+    case 'assertEmpty':
+      return [`await expect(${loc}).toBeEmpty();`];
+    case 'assertAttribute':
+      return [`await expect(${loc}).toHaveAttribute(${q(step.name)}, ${ctx.text(step.value, i)});`];
+    case 'assertClass':
+      return [`await expect(${loc}).toContainClass(${q(step.value)});`];
+    case 'assertAccessibleName':
+      return [`await expect(${loc}).toHaveAccessibleName(${ctx.text(step.value, i)});`];
+    case 'assertCount':
+      return [`await expect(${loc}).toHaveCount(${Number(step.value)});`];
+    case 'assertAriaSnapshot':
+      return [
+        `await expect(${loc}).toMatchAriaSnapshot(\``,
+        ...step.value.split('\n').map((line) => `  ${templateText(line)}`),
+        '`);',
+      ];
+    case 'assertScreenshot':
+      return [`await expect(${loc}).toHaveScreenshot();`];
+    case 'assertURL':
+      return [`await expect(page).toHaveURL(${ctx.urlMatcher(step.value)});`];
+    case 'assertTitle':
+      return [`await expect(page).toHaveTitle(${ctx.text(step.value, i)});`];
     default:
       return [`// unsupported step: ${JSON.stringify(step)}`];
   }

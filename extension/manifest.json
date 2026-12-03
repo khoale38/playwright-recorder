@@ -49,6 +49,9 @@
     },
     "assert-hidden": {
       "description": "Assert the element under the cursor disappears (recorded when it hides)"
+    },
+    "assert-menu": {
+      "description": "Open the assertion picker for the element under the cursor"
     }
   }
 }

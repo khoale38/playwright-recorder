@@ -52,6 +52,21 @@ try {
   await page.click('#terms'); await pause();
   await page.click('button[type=submit]'); await pause();
   await page.click('#out', { modifiers: ['Alt'] }); await pause();
+
+  const pick = async (selector, filter, position) => {
+    await page.click(selector, { modifiers: ['Alt', 'Shift'], position }); await pause();
+    await page.keyboard.type(filter); await page.keyboard.press('Enter'); await pause();
+  };
+  await pick('li[data-testid=row-alpha]', 'listitems', { x: 5, y: 5 });
+  await pick('li[data-testid=row-alpha]', 'aria snapshot', { x: 5, y: 5 });
+  await pick('#terms', 'enabled');
+  await pick('h1', 'title');
+  await pick('h1', 'page url');
+  await page.click('h1', { modifiers: ['Alt', 'Shift'] }); await pause();
+  await page.keyboard.press('Escape'); await pause();
+  await page.click('h1', { modifiers: ['Alt', 'Shift'] }); await pause();
+  await page.click('#showBanner'); await pause();
+  const bannerAfterDismiss = await page.isVisible('#banner');
   await page.click('#itemName'); await page.keyboard.type('Report Q4'); await pause();
   await page.click('#addItem'); await pause();
   await page.click('#items li', { modifiers: ['Alt'] }); await pause();
@@ -128,6 +143,12 @@ try {
     'no dblclick from triple-click': !popupCode.includes('dblclick'),
     'no blank-space click': !/locator\('(html|body|#login)/.test(popupCode) && !popupCode.includes("getByText('Email"),
     'only the menu hover': (popupCode.match(/\.hover\(\)/g) ?? []).length === 1,
+    'picker: count': popupCode.includes(".getByRole('listitem')).toHaveCount(2)"),
+    'picker: aria snapshot': popupCode.includes('toMatchAriaSnapshot(`'),
+    'picker: enabled': popupCode.includes("{ name: 'I accept the terms' })).toBeEnabled()"),
+    'picker: title': popupCode.includes("toHaveTitle('Recorder demo')"),
+    'picker: url': popupCode.includes('toHaveURL(/\\/index\\.html/)'),
+    'picker: dismiss click not recorded or applied': !bannerAfterDismiss && (popupCode.match(/name: 'Show banner' }\)\.click\(/g) ?? []).length === 1,
     'label click recorded once': (popupCode.match(/name: 'Item name' }\)\.click\(|getByText\('Item name'\)\.click\(/g) ?? []).length === 1,
   };
   console.log(expectations);

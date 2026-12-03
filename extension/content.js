@@ -553,6 +553,13 @@
         .badge span{font-weight:400;opacity:.85;margin-left:6px}
         .badge.compact span{display:none}
         .pending{position:fixed;outline:2px dashed #e37400;outline-offset:2px;border-radius:2px}
+        .picker{position:fixed;pointer-events:auto;width:320px;max-height:340px;display:flex;flex-direction:column;
+          background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);
+          font:13px system-ui,sans-serif;overflow:hidden}
+        .picker input{margin:8px;padding:6px 8px;border:1px solid #dadce0;border-radius:6px;font:inherit;outline:none}
+        .picker ul{list-style:none;margin:0;padding:0 0 6px;overflow:auto}
+        .picker li{padding:5px 12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .picker li.active,.picker li:hover{background:#e8f0fe}
         .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
         @keyframes f{to{opacity:0}}
       </style>
@@ -593,7 +600,7 @@
   function updateBadge() {
     if (!overlay?.hint) return;
     const keys = options.shortcuts ?? {};
-    const parts = ['Alt+click: text'];
+    const parts = ['Alt+click: text', 'Alt+Shift+click: more'];
     if (keys['assert-visible']) parts.push(`${keys['assert-visible']}: visible`);
     if (keys['assert-hidden']) parts.push(`${keys['assert-hidden']}: hidden`);
     if (!keys['assert-visible'] && !keys['assert-hidden']) parts.push('bind visible/hidden keys in chrome://extensions/shortcuts');
@@ -693,11 +700,211 @@
     return pw ? pw.utils.elementText(new Map(), el).normalized : norm(el.textContent);
   }
 
-  function recordAssertion(node) {
+  function assertionTarget(node) {
     const el = normalizeTarget(node);
-    const target = isTextEntry(actionTarget(el)) || isCheckable(actionTarget(el)) || actionTarget(el).tagName === 'SELECT'
-      ? actionTarget(el)
-      : innerControl(el) ?? el;
+    const action = actionTarget(el);
+    return isTextEntry(action) || isCheckable(action) || action.tagName === 'SELECT' ? action : innerControl(el) ?? el;
+  }
+
+  const ITEM_ROLES = new Set(['row', 'listitem', 'option', 'treeitem', 'tab', 'menuitem']);
+  const GROUP_SELECTOR = 'table,[role=table],[role=grid],[role=treegrid],ul,ol,[role=list],[role=listbox],[role=tree],[role=tablist],[role=menu]';
+  const STATE_ATTRS = ['aria-expanded', 'aria-selected', 'aria-pressed', 'aria-current', 'href', 'placeholder', 'title'];
+  const STATE_CLASS = /^(is-|has-)?(active|selected|open|disabled|error|invalid|checked|current|expanded|collapsed)$/;
+  const clip = (s, n = 40) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+  function closestDeep(el, selector) {
+    for (let cur = el; cur; cur = parentDeep(cur)) if (cur.matches?.(selector)) return cur;
+    return null;
+  }
+
+  function deepActiveElement() {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    return active;
+  }
+
+  function structuralLocator(el, pw) {
+    try {
+      const normal = pw.utils.asLocator('javascript', pw.generateSelectorSimple(el));
+      if (!normal.includes('getByText(')) return normal;
+      const textFree = pw.generateSelector(el, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector;
+      const matches = pw.querySelectorAll(pw.parseSelector(textFree), document);
+      if (matches.length === 1 && matches[0] === el) return pw.utils.asLocator('javascript', textFree);
+      const role = pw.utils.getAriaRole(el);
+      if (role) {
+        const sameRole = pw.querySelectorAll(pw.parseSelector(`internal:role=${role}`), document);
+        const index = sameRole.indexOf(el);
+        if (sameRole.length === 1) return `getByRole(${q(role)})`;
+        if (index >= 0) return `getByRole(${q(role)}).nth(${index})`;
+      }
+      return normal;
+    } catch {
+      return locatorFor(el);
+    }
+  }
+
+  function countOption(target, pw) {
+    for (let cur = target; cur && cur !== document.body; cur = parentDeep(cur)) {
+      const role = pw.utils.getAriaRole(cur);
+      if (!ITEM_ROLES.has(role)) continue;
+      const group = closestDeep(parentDeep(cur), GROUP_SELECTOR);
+      if (!group) return null;
+      const count = pw.querySelectorAll(pw.parseSelector(`internal:role=${role}`), group).length;
+      return {
+        label: `has ${count} ${role}${count === 1 ? '' : 's'}`,
+        step: { action: 'assertCount', locator: `${structuralLocator(group, pw)}.getByRole(${q(role)})`, value: count },
+      };
+    }
+    return null;
+  }
+
+  function snapshotOption(target, pw) {
+    const group = closestDeep(target, GROUP_SELECTOR) ?? (target.children.length ? target : null);
+    if (!group) return null;
+    let yaml;
+    try {
+      yaml = pw.ariaSnapshot(group, { mode: 'codegen' });
+    } catch {
+      return null;
+    }
+    const lines = yaml.trim().split('\n');
+    if (!yaml.trim() || lines.length > 60) return null;
+    return {
+      label: `matches ARIA snapshot (${lines.length} line${lines.length === 1 ? '' : 's'})`,
+      step: { action: 'assertAriaSnapshot', locator: structuralLocator(group, pw), value: yaml.trim() },
+    };
+  }
+
+  function assertionOptions(node) {
+    const target = assertionTarget(node);
+    const pw = playwrightEngine();
+    const locator = locatorFor(target);
+    const options = [];
+    const add = (label, step) => options.push({ label, step: { locator, ...step } });
+
+    add('is visible', { action: 'assertVisible' });
+    const isField = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
+    const shown = norm(flatText(target));
+    if (isField && !isCheckable(target)) {
+      add(`has value "${clip(target.value)}"`, { action: 'assertValue', value: target.value, sensitive: target.type === 'password' });
+    } else if (!isField && shown && textPlaywrightCompares(target) === shown) {
+      if (shown.length <= 120) options.push({ label: `has text "${clip(shown)}"`, step: textAssertion(target, shown) });
+      const part = shown.length > 60 ? shown.slice(0, 60).replace(/\s+\S*$/, '') : shown;
+      add(`contains text "${clip(part)}"`, { action: 'assertContainsText', value: part });
+    }
+
+    const role = pw ? pw.utils.getAriaRole(target) : roleOf(target);
+    if (isCheckable(target) || ['checkbox', 'radio', 'switch', 'menuitemcheckbox'].includes(role)) {
+      const checked = isCheckable(target) ? target.checked : target.getAttribute('aria-checked') === 'true';
+      add(checked ? 'is checked' : 'is not checked', { action: 'assertChecked', value: checked });
+    }
+    if (target.matches('button, input, select, textarea, [role=button], [role=checkbox], [role=switch], [role=textbox], [role=combobox]')) {
+      const disabled = target.disabled || target.getAttribute('aria-disabled') === 'true';
+      add(disabled ? 'is disabled' : 'is enabled', { action: disabled ? 'assertDisabled' : 'assertEnabled' });
+    }
+    if (isTextEntry(target) && !target.readOnly && !target.disabled) add('is editable', { action: 'assertEditable' });
+    if (deepActiveElement() === target) add('is focused', { action: 'assertFocused' });
+    if (isField ? target.value === '' : !shown && !target.children.length) add('is empty', { action: 'assertEmpty' });
+
+    const name = pw && role ? norm(pw.utils.getElementAccessibleNameText(target, false)) : '';
+    if (name && name !== shown) add(`has accessible name "${clip(name)}"`, { action: 'assertAccessibleName', value: name });
+    for (const attr of STATE_ATTRS) {
+      const value = target.getAttribute(attr);
+      if (value !== null) add(`has ${attr}="${clip(value, 30)}"`, { action: 'assertAttribute', name: attr, value });
+    }
+    for (const cls of [...target.classList].filter((c) => STATE_CLASS.test(c)).slice(0, 2)) {
+      add(`has class "${cls}"`, { action: 'assertClass', value: cls });
+    }
+
+    if (pw) {
+      const count = countOption(target, pw);
+      if (count) options.push(count);
+      const snapshot = snapshotOption(target, pw);
+      if (snapshot) options.push(snapshot);
+    }
+    add('matches screenshot', { action: 'assertScreenshot' });
+    if (isTop) {
+      options.push({ label: `page URL is ${clip(location.pathname, 36)}`, step: { action: 'assertURL', value: location.href } });
+      if (document.title) options.push({ label: `page title is "${clip(document.title)}"`, step: { action: 'assertTitle', value: document.title } });
+    }
+    return { target, options };
+  }
+
+  let picker = null;
+  let dismissing = false;
+
+  function closePicker() {
+    picker?.el.remove();
+    picker = null;
+  }
+
+  function openPicker(node, x, y) {
+    if (!overlay || !node) return;
+    closePicker();
+    const { target, options } = assertionOptions(node);
+    const el = document.createElement('div');
+    el.className = 'picker';
+    el.innerHTML = '<input class="filter" placeholder="Filter assertions…" aria-label="Filter assertions"><ul role="listbox"></ul>';
+    overlay.root.appendChild(el);
+    const input = el.querySelector('input');
+    const list = el.querySelector('ul');
+    let shownOptions = options;
+    let active = 0;
+
+    const choose = (option) => {
+      if (!option) return;
+      send(option.step);
+      flash(target);
+      closePicker();
+    };
+    const render = () => {
+      list.replaceChildren(...shownOptions.map((option, i) => {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'option');
+        li.textContent = option.label;
+        if (i === active) li.className = 'active';
+        li.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          choose(option);
+        });
+        return li;
+      }));
+      list.children[active]?.scrollIntoView({ block: 'nearest' });
+    };
+
+    input.addEventListener('input', () => {
+      const filter = input.value.toLowerCase();
+      shownOptions = options.filter((o) => o.label.toLowerCase().includes(filter));
+      active = 0;
+      render();
+    });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      const n = shownOptions.length;
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) {
+        e.preventDefault();
+        active = (active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        render();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        choose(shownOptions[active]);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closePicker();
+      }
+    });
+
+    render();
+    const box = el.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(x, innerWidth - box.width - 8))}px`;
+    el.style.top = `${y + box.height + 12 > innerHeight ? Math.max(8, y - box.height - 8) : y + 8}px`;
+    picker = { el, target };
+    flash(target);
+    input.focus();
+  }
+
+  function recordAssertion(node) {
+    const target = assertionTarget(node);
     if (isCheckable(target)) send({ action: 'assertChecked', locator: locatorFor(target), value: target.checked });
     else if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
       send({ action: 'assertValue', locator: locatorFor(target), value: target.value, sensitive: target.type === 'password' });
@@ -779,6 +986,11 @@
     },
 
     click(e) {
+      if (e.altKey && e.shiftKey) {
+        swallow(e);
+        openPicker(deepTarget(e), e.clientX, e.clientY);
+        return;
+      }
       if (e.altKey) {
         swallow(e);
         recordAssertion(deepTarget(e));
@@ -893,7 +1105,21 @@
 
   for (const [type, fn] of Object.entries(handlers)) {
     window.addEventListener(type, (e) => {
-      if (recording && e.isTrusted) fn(e);
+      if (!recording || !e.isTrusted) return;
+      if (overlay && e.composedPath().includes(overlay.host)) return;
+      if (type === 'mousedown') dismissing = false;
+      if (picker && (type === 'pointerdown' || type === 'mousedown')) {
+        closePicker();
+        dismissing = true;
+        swallow(e);
+        return;
+      }
+      if (dismissing && (type === 'pointerdown' || type === 'mousedown' || type === 'mouseup' || type === 'click')) {
+        if (type === 'click') dismissing = false;
+        swallow(e);
+        return;
+      }
+      fn(e);
     }, true);
   }
 
@@ -905,6 +1131,7 @@
     pointer = null;
     pointerActive = false;
     clearPendingHidden();
+    closePicker();
     down = null;
     lastHoverLocator = null;
     clearTimeout(hoverTimer);
@@ -927,7 +1154,8 @@
       pointer = null;
       sendResponse({ ok: true });
     } else if (msg.type === 'assert') {
-      if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
+      if (recording && msg.kind === 'menu') openPicker(elementUnderPointer(), pointer?.x ?? 0, pointer?.y ?? 0);
+      else if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
       sendResponse({ ok: true });
     } else if (msg.type === 'get-viewport') sendResponse({ viewport: { width: innerWidth, height: innerHeight } });
     else if (msg.type === 'recording') {
