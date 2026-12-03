@@ -132,7 +132,7 @@ try {
   for (const [name, opts] of Object.entries(variants)) {
     await writeFile(
       path.join(outDir, `recorded-${name}.spec.ts`),
-      generateTest(steps, { testName: `recorded flow (${name})`, viewport: rec.viewport, startUrl: rec.startUrl, ...opts }),
+      generateTest(steps, { testName: `recorded flow (${name})`, startUrl: rec.startUrl, ...opts }),
     );
   }
   console.log('\n----- unique-text variant (header) -----\n' + (await readFile(path.join(outDir, 'recorded-unique-text.spec.ts'), 'utf8')).split('test(')[0]);

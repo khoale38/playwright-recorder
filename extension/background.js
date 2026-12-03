@@ -103,10 +103,9 @@ async function startRecording({ tabId, streamId }) {
 
   await ensureContentScript(tabId);
   const options = await getOptions();
-  const { viewport } = await chrome.tabs.sendMessage(tabId, { type: 'get-viewport' }, { frameId: 0 });
 
   await chrome.storage.session.set({
-    rec: { recording: true, tabId, startUrl: tab.url, viewport, startedAt: Date.now(), video: !!streamId },
+    rec: { recording: true, tabId, startUrl: tab.url, startedAt: Date.now(), video: !!streamId },
     steps: [{ action: 'goto', url: tab.url, t: Date.now() }],
     pointerFrameId: 0,
   });
@@ -127,7 +126,6 @@ async function showResultInPage(tabId) {
   if (!steps.length) return;
   const code = generateTest(steps, {
     testName: options.testName,
-    viewport: rec?.viewport,
     startUrl: rec?.startUrl,
     dynamic: options.dynamic ?? true,
     uniqueText: !!options.uniqueText,

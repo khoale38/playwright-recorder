@@ -34,7 +34,6 @@ function render() {
   $('code').textContent = steps.length
     ? generateTest(steps, {
         testName: options.testName,
-        viewport: state.rec?.viewport,
         startUrl: state.rec?.startUrl,
         dynamic: options.dynamic,
         uniqueText: options.uniqueText,

@@ -1184,8 +1184,7 @@
       if (recording && msg.kind === 'menu') openPicker(elementUnderPointer(), pointer?.x ?? 0, pointer?.y ?? 0);
       else if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
       sendResponse({ ok: true });
-    } else if (msg.type === 'get-viewport') sendResponse({ viewport: { width: innerWidth, height: innerHeight } });
-    else if (msg.type === 'recording') {
+    } else if (msg.type === 'recording') {
       setRecording(msg.on, msg.options);
       sendResponse({ ok: true });
     }

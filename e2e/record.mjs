@@ -69,7 +69,6 @@ export async function exportRecording(context, outDir = tenantDir) {
     spec,
     generateTest(steps, {
       testName,
-      viewport: rec?.viewport,
       startUrl: rec?.startUrl,
       dynamic: options.dynamic ?? true,
       uniqueText: !!options.uniqueText,
