@@ -67,11 +67,64 @@
   const FRAME_MSG = '__pwRecorderFrame';
   const UNKNOWN_FRAME = { locators: ["locator('iframe').first()"], selectors: ['iframe >> nth=0'] };
   const selectorByLocator = new Map();
+  const elementByLocator = new Map();
 
-  function remember(pw, selector) {
+  function remember(pw, selector, el) {
     const locator = pw.utils.asLocator('javascript', selector);
     selectorByLocator.set(locator, selector);
+    if (el) elementByLocator.set(locator, new WeakRef(el));
     return locator;
+  }
+
+  function locatorHealth(selector, locator) {
+    const reasons = [];
+    let level = 'ok';
+    const warn = (reason) => {
+      reasons.push(reason);
+      level = 'warn';
+    };
+    const info = (reason) => {
+      reasons.push(reason);
+      if (level === 'ok') level = 'info';
+    };
+    if (/>> nth=|\.nth\(|\.first\(\)|\.last\(\)/.test(`${selector} ${locator}`)) warn('depends on element order (nth)');
+    if (/:nth-(child|of-type)\(/.test(selector)) warn('depends on page structure (CSS position)');
+    else if (!/internal:/.test(selector) && /[a-z\])]\s*>\s*[a-z]/i.test(selector)) warn('CSS path tied to page structure');
+    const last = selector.split(' >> ').pop();
+    if (/^[a-z][a-z0-9-]*$/i.test(last)) warn(`matches by tag name "${last}" only`);
+    if (/^internal:role=[a-z]+$/i.test(last)) info('role without a name: breaks if another element with this role appears');
+    const id = selector.match(/#([\w-]+)/);
+    if (id && /\d{3,}|[a-f0-9]{10,}/i.test(id[1])) warn(`id "${id[1]}" looks auto-generated`);
+    const text = selector.match(/internal:(?:has-)?text="((?:[^"\\]|\\.)*)"([is])?/);
+    if (text) {
+      const value = text[1].replace(/\\(.)/g, '$1');
+      if (/\d/.test(value)) warn(`text "${value}" contains data that can differ between runs or environments`);
+      else if (text[2] !== 's' && value.length <= 12) warn(`short text "${value}" matches substrings and may match other elements on other screens`);
+      else info('depends on visible text');
+    }
+    return { level, reasons };
+  }
+
+  function alternativesFor(el, pw, current) {
+    const found = [];
+    const tries = [
+      () => pw.generateSelectorSimple(el),
+      () => pw.generateSelector(el, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector,
+      () => pw.generateSelector(el, { testIdAttributeName: testIdAttrs[0], noText: true }).selector,
+      () => pw.generateSelector(el, { testIdAttributeName: testIdAttrs[0], omitInternalEngines: true }).selector,
+    ];
+    for (const attempt of tries) {
+      try {
+        const selector = attempt();
+        if (selector === current || found.some((a) => a.selector === selector)) continue;
+        const matches = pw.querySelectorAll(pw.parseSelector(selector), document);
+        if (matches.length !== 1 || matches[0] !== el) continue;
+        const locator = pw.utils.asLocator('javascript', selector);
+        found.push({ locator, selector, health: locatorHealth(selector, locator) });
+      } catch {}
+    }
+    const rank = { ok: 0, info: 1, warn: 2 };
+    return found.sort((a, b) => rank[a.health.level] - rank[b.health.level]);
   }
   let framePathPromise = null;
 
@@ -115,6 +168,15 @@
       selector: step.selector ?? selectorByLocator.get(step.locator),
       targetSelector: step.target ? selectorByLocator.get(step.target) : undefined,
     };
+    if (withSelectors.selector) {
+      withSelectors.health = locatorHealth(withSelectors.selector, step.locator);
+      const el = elementByLocator.get(step.locator)?.deref();
+      const pw = playwrightEngine();
+      if (el?.isConnected && pw && !['assertCount', 'assertAriaSnapshot'].includes(step.action)) {
+        withSelectors.alternatives = alternativesFor(el, pw, withSelectors.selector);
+      }
+      if (withSelectors.health.level === 'warn') toast(`⚠ ${step.locator}: ${withSelectors.health.reasons[0]}`);
+    }
     framePath()
       .then(({ locators, selectors }) => {
         const full = locators.length ? { ...withSelectors, frame: locators, frameSelectors: selectors } : withSelectors;
@@ -411,7 +473,7 @@
     const pw = playwrightEngine();
     if (pw) {
       try {
-        return remember(pw, pw.generateSelectorSimple(el));
+        return remember(pw, pw.generateSelectorSimple(el), el);
       } catch (err) {
         console.warn('[pw-recorder] Playwright could not generate a locator, using fallback', err);
       }
@@ -583,6 +645,8 @@
         .picker ul{list-style:none;margin:0;padding:0 0 6px;overflow:auto}
         .picker li{padding:5px 12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .picker li.active,.picker li:hover{background:#e8f0fe}
+        .toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);max-width:min(640px,90vw);padding:8px 12px;
+          border-radius:8px;background:#3c2a00;color:#fde293;font:12px/1.4 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)}
         .flash{position:fixed;outline:3px solid #188038;outline-offset:2px;border-radius:2px;animation:f .8s forwards}
         @keyframes f{to{opacity:0}}
       </style>
@@ -597,6 +661,15 @@
   function unmountOverlay() {
     overlay?.host.remove();
     overlay = null;
+  }
+
+  function toast(message) {
+    if (!overlay) return;
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = message;
+    overlay.root.appendChild(el);
+    setTimeout(() => el.remove(), 4500);
   }
 
   function ripple(x, y, cls = '') {
@@ -706,7 +779,7 @@
         const selector = pw.generateSelector(target, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector;
         const resolved = pw.querySelector(pw.parseSelector(selector), document, false);
         if (resolved && pw.utils.elementText(new Map(), resolved).normalized === text) {
-          return { action: 'assertText', locator: remember(pw, selector), value: text };
+          return { action: 'assertText', locator: remember(pw, selector, resolved), value: text };
         }
       } catch (err) {
         console.warn('[pw-recorder] text assertion locator failed, using fallback', err);
@@ -752,17 +825,17 @@
 
   function structuralLocator(el, pw) {
     try {
-      const normal = remember(pw, pw.generateSelectorSimple(el));
+      const normal = remember(pw, pw.generateSelectorSimple(el), el);
       if (!normal.includes('getByText(')) return normal;
       const textFree = pw.generateSelector(el, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector;
       const matches = pw.querySelectorAll(pw.parseSelector(textFree), document);
-      if (matches.length === 1 && matches[0] === el) return remember(pw, textFree);
+      if (matches.length === 1 && matches[0] === el) return remember(pw, textFree, el);
       const role = pw.utils.getAriaRole(el);
       if (role) {
         const sameRole = pw.querySelectorAll(pw.parseSelector(`internal:role=${role}`), document);
         const index = sameRole.indexOf(el);
-        if (sameRole.length === 1) return remember(pw, `internal:role=${role}`);
-        if (index >= 0) return remember(pw, `internal:role=${role} >> nth=${index}`);
+        if (sameRole.length === 1) return remember(pw, `internal:role=${role}`, el);
+        if (index >= 0) return remember(pw, `internal:role=${role} >> nth=${index}`, el);
       }
       return normal;
     } catch {
@@ -1110,7 +1183,7 @@
     },
   };
 
-  function showResult(code, stepCount, testName) {
+  function showResult(code, stepCount, testName, warnings = 0) {
     document.querySelector('pw-recorder-result')?.remove();
     const host = document.createElement('pw-recorder-result');
     host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;';
@@ -1128,7 +1201,9 @@
         <pre></pre>
       </div>`;
     root.querySelector('pre').textContent = code;
-    root.querySelector('header b').textContent = `${testName || 'Playwright test'} · ${stepCount} step${stepCount === 1 ? '' : 's'}`;
+    root.querySelector('header b').textContent =
+      `${testName || 'Playwright test'} · ${stepCount} step${stepCount === 1 ? '' : 's'}` +
+      (warnings ? ` · ⚠ ${warnings} fragile locator${warnings === 1 ? '' : 's'} (see ✎ Edit)` : '');
     root.querySelector('.copy').addEventListener('click', async (e) => {
       await navigator.clipboard.writeText(code).catch(() => {});
       e.target.textContent = 'Copied';
@@ -1461,7 +1536,7 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'ping') sendResponse({ ok: true });
     else if (msg.type === 'show-result') {
-      showResult(msg.code, msg.stepCount, msg.testName);
+      showResult(msg.code, msg.stepCount, msg.testName, msg.warnings);
       sendResponse({ ok: true });
     } else if (msg.type === 'pointer-left') {
       pointerActive = false;

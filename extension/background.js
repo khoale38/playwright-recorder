@@ -339,7 +339,13 @@ async function showResultInPage(tabId) {
     uniqueText: !!options.uniqueText,
     testIdAttribute: primaryTestIdAttribute(options.testIdAttributes),
   });
-  await chrome.tabs.sendMessage(tabId, { type: 'show-result', code, stepCount: steps.length, testName: options.testName }, { frameId: 0 }).catch(() => {});
+  await chrome.tabs.sendMessage(tabId, {
+      type: 'show-result',
+      code,
+      stepCount: steps.length,
+      testName: options.testName,
+      warnings: steps.filter((s) => s.health?.level === 'warn').length,
+    }, { frameId: 0 }).catch(() => {});
 }
 
 async function stopRecording({ showResult = false } = {}) {

@@ -84,6 +84,45 @@ function insertAssertion(i, action, defaultValue) {
   save([...steps.slice(0, i + 1), step, ...steps.slice(i + 1)]);
 }
 
+const HEALTH_ICONS = { warn: '⚠', info: 'ℹ', ok: '' };
+const HEALTH_WORDS = { warn: 'Fragile', info: 'Fine', ok: 'Solid' };
+
+function useAlternative(i, alt) {
+  const step = steps[i];
+  const previous = { locator: step.locator, selector: step.selector, health: step.health };
+  const alternatives = [previous, ...(step.alternatives ?? []).filter((a) => a.selector !== alt.selector)];
+  save(steps.map((s, j) => (j === i ? { ...s, locator: alt.locator, selector: alt.selector, health: alt.health, alternatives } : s)));
+}
+
+function healthPanel(step, i) {
+  const panel = document.createElement('div');
+  panel.className = 'health-panel';
+  const verdict = document.createElement('div');
+  verdict.className = 'verdict';
+  const level = step.health?.level ?? 'ok';
+  verdict.textContent = `Locator health: ${HEALTH_WORDS[level]}${step.health?.reasons?.length ? `: ${step.health.reasons.join('; ')}` : ''}`;
+  panel.appendChild(verdict);
+  if (step.alternatives?.length) {
+    const list = document.createElement('ul');
+    list.className = 'alts';
+    list.setAttribute('aria-label', `Alternative locators for step ${i + 1}`);
+    for (const alt of step.alternatives) {
+      const li = document.createElement('li');
+      li.className = 'alt';
+      const badge = document.createElement('span');
+      badge.className = `level ${alt.health.level}`;
+      badge.textContent = HEALTH_WORDS[alt.health.level];
+      badge.title = alt.health.reasons.join('; ');
+      const code = document.createElement('code');
+      code.textContent = alt.locator;
+      li.append(badge, code, button('Use this', () => useAlternative(i, alt), `Use ${alt.locator} for step ${i + 1}`));
+      list.appendChild(li);
+    }
+    panel.appendChild(list);
+  }
+  return panel;
+}
+
 function convertToAssertion(i) {
   const { action: _action, button: _button, modifiers: _modifiers, ...rest } = steps[i];
   editing = null;
@@ -108,6 +147,7 @@ function editPanel(step, i) {
     loc.className = 'locator';
     loc.textContent = `Locator: ${step.frame?.length ? `${step.frame.join(' → ')} → ` : ''}${step.locator}`;
     panel.appendChild(loc);
+    if (step.selector) panel.appendChild(healthPanel(step, i));
   }
   const inputs = [];
   for (const field of FIELDS[step.action] ?? []) {
@@ -154,7 +194,7 @@ function editPanel(step, i) {
     render();
   }));
   panel.appendChild(buttons);
-  if (!inputs.length && !CONVERTIBLE.has(step.action)) {
+  if (!inputs.length && !CONVERTIBLE.has(step.action) && !step.alternatives?.length) {
     const none = document.createElement('div');
     none.className = 'locator';
     none.textContent = 'This step has nothing to edit. Delete it or re-record it.';
@@ -188,6 +228,14 @@ function stepRow(step, i, label, result) {
   const num = document.createElement('span');
   num.className = 'num';
   num.textContent = `#${i + 1}`;
+  const health = document.createElement('span');
+  const level = step.health?.level ?? 'ok';
+  health.className = `health ${level}`;
+  health.textContent = HEALTH_ICONS[level];
+  if (step.health?.reasons?.length) {
+    health.title = `${HEALTH_WORDS[level]} locator: ${step.health.reasons.join('; ')}`;
+    health.setAttribute('aria-label', health.title);
+  }
   const group = document.createElement('input');
   group.className = 'group';
   group.placeholder = 'step group';
@@ -231,7 +279,7 @@ function stepRow(step, i, label, result) {
   for (const control of actions.querySelectorAll('button, select')) control.disabled ||= locked();
   group.disabled = locked();
 
-  row.append(status, num, group, code, actions);
+  row.append(status, num, health, group, code, actions);
   li.appendChild(row);
   if (result?.note) {
     const note = document.createElement('div');
@@ -269,6 +317,10 @@ function render() {
         ? `Replay failed at step ${failed.index + 1}: ${failed.note}`
         : `Replay passed: ${passed} replayed${skippedCount(results) ? `, ${skippedCount(results)} skipped` : ''}${replay.mode === 'synthetic' ? ' (synthetic input)' : ''}`;
   }
+
+  const fragile = steps.filter((s) => s.health?.level === 'warn').length;
+  $('healthSummary').hidden = !fragile;
+  $('healthSummary').textContent = `⚠ ${fragile} fragile locator${fragile === 1 ? '' : 's'}. Open ✎ on the marked steps to see why, and pick a sturdier alternative.`;
 
   $('code').textContent = steps.length
     ? generateTest(steps, {

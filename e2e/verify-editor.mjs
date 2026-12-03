@@ -49,12 +49,14 @@ try {
   await page.click('button[type=submit]'); await pause();
   await page.click('#showBanner'); await pause();
   await page.click('#closeBanner'); await pause();
+  await page.click('#cardA'); await pause();
   await send({ type: 'stop' });
 
   await editor.bringToFront();
   const rows = editor.locator('li.step');
-  await editor.waitForFunction(() => document.querySelectorAll('li.step').length === 5);
-  checks['lists recorded steps'] = (await rows.count()) === 5;
+  await editor.waitForFunction(() => document.querySelectorAll('li.step').length === 6);
+  checks['lists recorded steps'] = (await rows.count()) === 6;
+  checks['flags the fragile locator'] = (await editor.locator('#healthSummary').textContent()).startsWith('⚠ 1 fragile locator');
 
   await editor.getByRole('button', { name: 'Edit step 2' }).click();
   await editor.getByLabel('Text to type').fill('z@y.co');
@@ -84,16 +86,21 @@ try {
   await editor.getByRole('button', { name: 'Delete step 3' }).click();
   const afterDelete = await rows.count();
   await editor.getByRole('button', { name: 'Undo' }).click();
-  checks['deletes and undoes'] = afterDelete === 6 && (await rows.count()) === 7;
+  checks['deletes and undoes'] = afterDelete === 7 && (await rows.count()) === 8;
   await editor.getByRole('button', { name: 'Delete step 3' }).click();
+
+  await editor.getByRole('button', { name: 'Edit step 7' }).click();
+  if (process.env.HEALTH_SCREENSHOT) await editor.screenshot({ path: process.env.HEALTH_SCREENSHOT, fullPage: true });
+  await editor.getByRole('button', { name: "Use locator('#cardA') for step 7" }).click();
   code = await editor.locator('#code').textContent();
+  checks['swaps to an alternative locator'] = code.includes("await page.locator('#cardA').click();") && (await editor.locator('#healthSummary').isHidden());
 
   await editor.locator('#target').selectOption(String(tabId));
   await editor.getByRole('button', { name: 'Replay all' }).click();
   await editor.waitForFunction(() => /Replay (passed|failed)/.test(document.querySelector('#replaySummary').textContent), null, { timeout: 60_000 });
   const summary = await editor.locator('#replaySummary').textContent();
   checks['replays all from the editor'] = summary.startsWith('Replay passed');
-  checks['shows per-step results'] = (await editor.locator('li.step.passed').count()) === 6;
+  checks['shows per-step results'] = (await editor.locator('li.step.passed').count()) === 7;
 
   await editor.bringToFront();
   await editor.getByRole('button', { name: 'Replay from step 4' }).click();

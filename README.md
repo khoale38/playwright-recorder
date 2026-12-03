@@ -50,6 +50,21 @@ Open it with **Edit steps** in the popup or **✎ Edit** in the results panel. I
 
 Editing is locked while a recording or replay is running.
 
+### Locator health
+
+Every recorded locator is scored when it's created:
+
+| Verdict | Examples |
+| --- | --- |
+| **Solid** | `getByTestId(…)`, `getByRole('button', { name: 'Save' })`, a stable `#id` |
+| **Fine** (ℹ) | longer visible text, e.g. `getByText('Changes saved')`; a role with no name |
+| **Fragile** (⚠) | order-dependent (`.nth(…)`, `:nth-child`), CSS paths, bare tag names, auto-generated ids, short text like `getByText('Queued')` (matches substrings, case-insensitively), text containing data like `JOB-0100` |
+
+- **While recording:** a fragile locator shows a ⚠ toast with the reason, and the results panel counts them.
+- **In the step editor:** the step is marked ⚠. Its ✎ panel explains why and lists **alternatives** Playwright can also generate for the same element (test id, role, id, text-free), each scored, with **Use this** to swap. Swapping keeps the matching selector, so replay keeps working, and the old locator stays in the list.
+
+The real fix for a fragile locator is often in the app: a `data-testid` on the element makes it solid.
+
 ### In-browser replay
 
 Check a recording straight away in your own signed-in tab, with no Playwright install or login. Click **▶ Replay** in the results panel or the popup.

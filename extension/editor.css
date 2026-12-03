@@ -58,7 +58,20 @@ main { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); ga
 .step { border-bottom: 1px solid var(--border); padding: 6px 10px; }
 .step:last-child { border-bottom: 0; }
 .step.running { background: var(--running); }
-.row { display: grid; grid-template-columns: 18px 28px 110px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.row { display: grid; grid-template-columns: 18px 28px 16px 110px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.health { text-align: center; cursor: help; }
+.health.warn, .summary.warn, .alt .level.warn { color: #b06000; }
+.health.info, .alt .level.info { color: var(--muted); }
+.alt .level.ok { color: var(--pass); }
+.health-panel { display: grid; gap: 6px; }
+.health-panel .verdict { font-size: 12px; }
+.alts { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.alt { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.alt code { font: 12px ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+.alt .level { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .health.warn, :root:not([data-theme="light"]) .summary.warn, :root:not([data-theme="light"]) .alt .level.warn { color: #fdd663; }
+}
 .status { text-align: center; color: var(--muted); }
 .step.passed .status { color: var(--pass); }
 .step.failed .status, .step.failed .note { color: var(--fail); }
@@ -67,8 +80,8 @@ main { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); ga
 .label { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .actions { display: flex; gap: 3px; }
 .actions button, .actions select { padding: 1px 6px; font-size: 12px; }
-.note { margin: 4px 0 0 54px; color: var(--muted); white-space: pre-wrap; font-size: 12px; }
-.edit { margin: 8px 0 4px 54px; display: grid; gap: 8px; padding: 10px; background: var(--panel); border-radius: 6px; }
+.note { margin: 4px 0 0 78px; color: var(--muted); white-space: pre-wrap; font-size: 12px; }
+.edit { margin: 8px 0 4px 78px; display: grid; gap: 8px; padding: 10px; background: var(--panel); border-radius: 6px; }
 .edit label { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }
 .edit input, .edit textarea { color: var(--fg); width: 100%; }
 .edit textarea { min-height: 120px; font: 12px/1.4 ui-monospace, Menlo, monospace; }
