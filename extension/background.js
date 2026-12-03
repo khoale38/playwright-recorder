@@ -24,11 +24,56 @@ async function getOptions() {
   return { ...DEFAULT_OPTIONS, ...options, shortcuts };
 }
 
+const CONTENT_SCRIPTS = ['vendor/playwright-injected.js', 'content.js'];
+const WATCHED_FILES = [
+  'manifest.json', 'background.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
+  'popup.html', 'popup.css', 'popup.js', 'videoStore.js', 'vendor/playwright-injected.js',
+];
+const isUnpacked = !('update_url' in chrome.runtime.getManifest());
+
+async function sourceFingerprint() {
+  const texts = await Promise.all(
+    WATCHED_FILES.map((file) =>
+      fetch(chrome.runtime.getURL(file), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+    ),
+  );
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texts.join('\0')));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+let checkingSources = false;
+async function reloadIfSourcesChanged() {
+  if (checkingSources) return;
+  checkingSources = true;
+  try {
+    const fingerprint = await sourceFingerprint();
+    const { sourceFingerprint: baseline } = await chrome.storage.session.get('sourceFingerprint');
+    if (!baseline) await chrome.storage.session.set({ sourceFingerprint: fingerprint });
+    else if (fingerprint !== baseline && !(await getRec()).recording) chrome.runtime.reload();
+  } finally {
+    checkingSources = false;
+  }
+}
+
+if (isUnpacked) {
+  chrome.alarms.create('auto-reload', { periodInMinutes: 0.5 });
+  chrome.alarms.onAlarm.addListener((alarm) => alarm.name === 'auto-reload' && reloadIfSourcesChanged().catch(() => {}));
+  setInterval(() => reloadIfSourcesChanged().catch(() => {}), 1500);
+  reloadIfSourcesChanged().catch(() => {});
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*', 'file:///*'] });
+  for (const tab of tabs) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: CONTENT_SCRIPTS }).catch(() => {});
+  }
+});
+
 async function ensureContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['vendor/playwright-injected.js', 'content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: CONTENT_SCRIPTS });
   } catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['vendor/playwright-injected.js', 'content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: CONTENT_SCRIPTS });
   }
 }
 

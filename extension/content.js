@@ -1,6 +1,8 @@
 (() => {
-  if (window.__pwRecorderLoaded) return;
+  if (window.__pwRecorderLoaded && window.__pwRecorderAlive?.()) return;
   window.__pwRecorderLoaded = true;
+  window.__pwRecorderAlive = () => !!chrome.runtime?.id;
+  document.querySelectorAll('pw-recorder-overlay, pw-recorder-result').forEach((el) => el.remove());
 
   const DEFAULT_TEST_ID_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
   const INTERACTIVE_BASE = [
@@ -700,10 +702,14 @@
     return pw ? pw.utils.elementText(new Map(), el).normalized : norm(el.textContent);
   }
 
+  const CONTROL_SELECTOR = 'button, a[href], summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=switch]';
+
   function assertionTarget(node) {
     const el = normalizeTarget(node);
     const action = actionTarget(el);
-    return isTextEntry(action) || isCheckable(action) || action.tagName === 'SELECT' ? action : innerControl(el) ?? el;
+    if (isTextEntry(action) || isCheckable(action) || action.tagName === 'SELECT') return action;
+    if (action !== el && action.matches(CONTROL_SELECTOR)) return action;
+    return innerControl(el) ?? el;
   }
 
   const ITEM_ROLES = new Set(['row', 'listitem', 'option', 'treeitem', 'tab', 'menuitem']);
@@ -758,21 +764,31 @@
     return null;
   }
 
-  function snapshotOption(target, pw) {
-    const group = closestDeep(target, GROUP_SELECTOR) ?? (target.children.length ? target : null);
-    if (!group) return null;
-    let yaml;
-    try {
-      yaml = pw.ariaSnapshot(group, { mode: 'codegen' });
-    } catch {
-      return null;
+  function closestItem(target, pw) {
+    for (let cur = target; cur && cur !== document.body; cur = parentDeep(cur)) {
+      if (ITEM_ROLES.has(pw.utils.getAriaRole(cur))) return cur;
     }
-    const lines = yaml.trim().split('\n');
-    if (!yaml.trim() || lines.length > 60) return null;
-    return {
-      label: `matches ARIA snapshot (${lines.length} line${lines.length === 1 ? '' : 's'})`,
-      step: { action: 'assertAriaSnapshot', locator: structuralLocator(group, pw), value: yaml.trim() },
-    };
+    return null;
+  }
+
+  function snapshotOption(target, pw) {
+    const candidates = [closestDeep(target, GROUP_SELECTOR), closestItem(target, pw), target.children.length ? target : null];
+    for (const el of candidates.filter(Boolean)) {
+      let yaml;
+      try {
+        yaml = pw.ariaSnapshot(el, { mode: 'codegen' }).trim();
+      } catch {
+        continue;
+      }
+      const lines = yaml.split('\n');
+      if (!yaml || lines.length > 60) continue;
+      const scope = el === candidates[0] ? pw.utils.getAriaRole(el) ?? 'group' : el === candidates[1] ? pw.utils.getAriaRole(el) : 'element';
+      return {
+        label: `matches ARIA snapshot of this ${scope} (${lines.length} line${lines.length === 1 ? '' : 's'})`,
+        step: { action: 'assertAriaSnapshot', locator: structuralLocator(el, pw), value: yaml },
+      };
+    }
+    return null;
   }
 
   function assertionOptions(node) {
@@ -1106,6 +1122,7 @@
   for (const [type, fn] of Object.entries(handlers)) {
     window.addEventListener(type, (e) => {
       if (!recording || !e.isTrusted) return;
+      if (!chrome.runtime?.id) return retireOrphan();
       if (overlay && e.composedPath().includes(overlay.host)) return;
       if (type === 'mousedown') dismissing = false;
       if (picker && (type === 'pointerdown' || type === 'mousedown')) {
@@ -1121,6 +1138,14 @@
       }
       fn(e);
     }, true);
+  }
+
+  function retireOrphan() {
+    recording = false;
+    clearTimeout(hoverTimer);
+    clearPendingHidden();
+    closePicker();
+    unmountOverlay();
   }
 
   function setRecording(on, opts) {

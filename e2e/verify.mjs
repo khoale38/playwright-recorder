@@ -60,6 +60,7 @@ try {
   await pick('li[data-testid=row-alpha]', 'listitems', { x: 5, y: 5 });
   await pick('li[data-testid=row-alpha]', 'aria snapshot', { x: 5, y: 5 });
   await pick('#terms', 'enabled');
+  await pick('#saveDraft .label', 'enabled');
   await pick('h1', 'title');
   await pick('h1', 'page url');
   await page.click('h1', { modifiers: ['Alt', 'Shift'] }); await pause();
@@ -146,6 +147,7 @@ try {
     'picker: count': popupCode.includes(".getByRole('listitem')).toHaveCount(2)"),
     'picker: aria snapshot': popupCode.includes('toMatchAriaSnapshot(`'),
     'picker: enabled': popupCode.includes("{ name: 'I accept the terms' })).toBeEnabled()"),
+    'picker: span inside button targets the button': popupCode.includes("{ name: 'Save draft' })).toBeEnabled()"),
     'picker: title': popupCode.includes("toHaveTitle('Recorder demo')"),
     'picker: url': popupCode.includes('toHaveURL(/\\/index\\.html/)'),
     'picker: dismiss click not recorded or applied': !bannerAfterDismiss && (popupCode.match(/name: 'Show banner' }\)\.click\(/g) ?? []).length === 1,
