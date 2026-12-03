@@ -38,6 +38,19 @@ The visible/hidden shortcuts have **no default keys**. Bind your own at `chrome:
 | Visible / hidden shortcut on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
 
+### In-browser replay
+
+Check a recording straight away in your own signed-in tab, with no Playwright install or login. Click **▶ Replay** in the results panel or the popup.
+
+- **Real input:** the extension attaches Chrome's debugger to the tab, so clicks and typing are genuine input events, like Playwright's. Chrome shows a "started debugging this browser" bar while it runs.
+- **Playwright's rules:** each step uses the **Playwright selector** stored with it. Before acting, replay waits up to 5 s for exactly one visible match. More than one match fails immediately with `strict mode violation`, as it would in Playwright.
+- **Assertions:** checked with **Playwright's own in-page `expect` evaluator**, retrying for up to 5 s. ARIA snapshots are compared as exact text, because full template matching needs Playwright's Node side.
+- **Results:** each step shows ✓ / ✗ / – live in a panel on the page. Replay stops at the first failure and shows the reason.
+- **Skipped steps:** passwords (from `E2E_PASSWORD`), file uploads and screenshot assertions.
+- **Fallback:** if another debugger is already attached to the tab, replay falls back to simulated events. That covers clicks, fills and selects; key presses and drags are skipped.
+
+Recordings made before this feature have no stored selectors and need re-recording.
+
 ### Assertion picker
 
 Alt+Shift+click (or your "assertion picker" shortcut) lists only what applies to the element's current state:

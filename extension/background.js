@@ -1,4 +1,4 @@
-import { appendStep, generateTest, primaryTestIdAttribute } from './codegen.js';
+import { appendStep, generateTest, primaryTestIdAttribute, stepCodes } from './codegen.js';
 
 const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow' };
 
@@ -92,9 +92,207 @@ async function closeOffscreen() {
   if (contexts.length) await chrome.offscreen.closeDocument();
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const cdp = (tabId, method, params) => chrome.debugger.sendCommand({ tabId }, method, params);
+const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const KEYS = {
+  Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Escape: { code: 'Escape', keyCode: 27 }, Tab: { code: 'Tab', keyCode: 9 },
+  Backspace: { code: 'Backspace', keyCode: 8 }, Delete: { code: 'Delete', keyCode: 46 }, Space: { key: ' ', code: 'Space', keyCode: 32, text: ' ' },
+  ArrowUp: { code: 'ArrowUp', keyCode: 38 }, ArrowDown: { code: 'ArrowDown', keyCode: 40 }, ArrowLeft: { code: 'ArrowLeft', keyCode: 37 },
+  ArrowRight: { code: 'ArrowRight', keyCode: 39 }, Home: { code: 'Home', keyCode: 36 }, End: { code: 'End', keyCode: 35 },
+  PageUp: { code: 'PageUp', keyCode: 33 }, PageDown: { code: 'PageDown', keyCode: 34 },
+};
+
+async function pressKey(tabId, combo) {
+  const parts = combo.split('+');
+  const name = parts.pop();
+  const modifiers = parts.reduce((bits, m) => bits | (MODIFIER_BITS[m] ?? 0), 0);
+  const def = KEYS[name] ?? {
+    key: name, code: /^[a-z]$/i.test(name) ? `Key${name.toUpperCase()}` : /^\d$/.test(name) ? `Digit${name}` : name,
+    keyCode: name.toUpperCase().charCodeAt(0), text: name,
+  };
+  const text = modifiers & (MODIFIER_BITS.Control | MODIFIER_BITS.Meta) ? undefined : def.text;
+  const base = { key: def.key ?? name, code: def.code, windowsVirtualKeyCode: def.keyCode, modifiers };
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', text, ...base });
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+}
+
+async function mouseClick(tabId, { x, y }, { button = 'left', clickCount = 1, modifiers = 0 } = {}) {
+  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+  for (let n = 1; n <= clickCount; n++) {
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: n, modifiers });
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: n, modifiers });
+  }
+}
+
+async function waitForPage(tabId, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.status === 'complete') {
+      try {
+        await chrome.tabs.sendMessage(tabId, { type: 'ping' }, { frameId: 0 });
+        await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: true }).catch(() => {});
+        return;
+      } catch {}
+    }
+    await sleep(150);
+  }
+  throw new Error('page did not finish loading');
+}
+
+async function settle(tabId) {
+  await sleep(300);
+  await waitForPage(tabId);
+}
+
+async function pageOp(tabId, step, op) {
+  const res = await chrome.tabs.sendMessage(tabId, { type: 'replay-op', step, op }, { frameId: 0 });
+  if (!res?.ok) throw new Error(res?.error ?? 'page did not respond');
+  return res.result ?? {};
+}
+
+async function runReplayStep(tabId, step, mode) {
+  const real = mode === 'cdp';
+  const modifiers = (step.modifiers ?? []).reduce((bits, m) => bits | (MODIFIER_BITS[m] ?? 0), 0);
+  switch (step.action) {
+    case 'goto':
+      await chrome.tabs.update(tabId, { url: step.url });
+      await settle(tabId);
+      return {};
+    case 'reload':
+      await chrome.tabs.reload(tabId);
+      await settle(tabId);
+      return {};
+    case 'click':
+    case 'dblclick':
+    case 'hover': {
+      if (!real) {
+        await pageOp(tabId, step, { kind: 'synthetic' });
+      } else {
+        const { point } = await pageOp(tabId, step, { kind: 'point' });
+        if (step.action === 'hover') await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+        else await mouseClick(tabId, point, { button: step.button ?? 'left', clickCount: step.action === 'dblclick' ? 2 : 1, modifiers });
+      }
+      await settle(tabId);
+      return {};
+    }
+    case 'fill':
+      if (step.sensitive) return { skipped: 'password comes from E2E_PASSWORD in the generated test' };
+      if (!real) {
+        await pageOp(tabId, step, { kind: 'syntheticFill' });
+      } else {
+        await pageOp(tabId, step, { kind: 'focusSelect' });
+        if (step.value) await cdp(tabId, 'Input.insertText', { text: step.value });
+        else await pressKey(tabId, 'Delete');
+      }
+      await settle(tabId);
+      return {};
+    case 'press':
+      if (!real) return { skipped: 'key presses need the debugger (another debugger is attached)' };
+      if (step.selector) await pageOp(tabId, step, { kind: 'focus' });
+      await pressKey(tabId, step.key);
+      await settle(tabId);
+      return {};
+    case 'check':
+    case 'uncheck': {
+      const want = step.action === 'check';
+      const { checked } = await pageOp(tabId, step, { kind: 'checked' });
+      if (checked !== want) {
+        if (real) await mouseClick(tabId, (await pageOp(tabId, step, { kind: 'point' })).point);
+        else await pageOp(tabId, step, { kind: 'synthetic' });
+      }
+      const after = await pageOp(tabId, step, { kind: 'checked' });
+      if (after.checked !== want) throw new Error(`clicking did not ${step.action} the element`);
+      await settle(tabId);
+      return {};
+    }
+    case 'select':
+      await pageOp(tabId, step, { kind: 'select' });
+      await settle(tabId);
+      return {};
+    case 'drag': {
+      if (!real) return { skipped: 'drag and drop needs the debugger' };
+      const from = (await pageOp(tabId, step, { kind: 'point' })).point;
+      const to = (await pageOp(tabId, step, { kind: 'point', useTarget: true })).point;
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...from });
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', clickCount: 1 });
+      for (let i = 1; i <= 10; i++) {
+        await cdp(tabId, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved', x: from.x + ((to.x - from.x) * i) / 10, y: from.y + ((to.y - from.y) * i) / 10, button: 'left', buttons: 1,
+        });
+      }
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
+      await settle(tabId);
+      return {};
+    }
+    case 'upload':
+      return { skipped: 'file uploads need real fixture files' };
+    case 'assertScreenshot':
+      return { skipped: 'screenshots are compared by Playwright only' };
+    case 'assertValue':
+      if (step.sensitive) return { skipped: 'password comes from E2E_PASSWORD in the generated test' };
+      await pageOp(tabId, step, { kind: 'expect' });
+      return {};
+    default:
+      if (!step.action.startsWith('assert')) throw new Error(`replay does not support ${step.action}`);
+      await pageOp(tabId, step, { kind: 'expect' });
+      return {};
+  }
+}
+
+let replayRunning = false;
+
+async function publishReplay(tabId, state) {
+  await chrome.storage.session.set({ replay: { ...state, tabId } });
+  await chrome.tabs.sendMessage(tabId, { type: 'replay-progress', ...state }, { frameId: 0 }).catch(() => {});
+}
+
+async function startReplay(tabId) {
+  if (replayRunning) throw new Error('A replay is already running');
+  if ((await getRec()).recording) throw new Error('Stop recording before replaying');
+  const { steps = [] } = await chrome.storage.session.get('steps');
+  if (!steps.length) throw new Error('Nothing recorded yet');
+
+  replayRunning = true;
+  const labels = stepCodes(steps);
+  const results = steps.map((_, index) => ({ index, label: labels[index], status: 'pending' }));
+  let mode = 'cdp';
+  try {
+    await chrome.debugger.attach({ tabId }, '1.3');
+  } catch {
+    mode = 'synthetic';
+  }
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: true }).catch(() => {});
+    for (const result of results) {
+      result.status = 'running';
+      await publishReplay(tabId, { running: true, mode, results });
+      const started = Date.now();
+      try {
+        const outcome = await runReplayStep(tabId, steps[result.index], mode);
+        result.status = outcome.skipped ? 'skipped' : 'passed';
+        result.note = outcome.skipped;
+      } catch (err) {
+        result.status = 'failed';
+        result.note = err.message;
+      }
+      result.ms = Date.now() - started;
+      if (result.status === 'failed') break;
+    }
+  } finally {
+    replayRunning = false;
+    if (mode === 'cdp') await chrome.debugger.detach({ tabId }).catch(() => {});
+    await chrome.tabs.sendMessage(tabId, { type: 'replay-mode', on: false }).catch(() => {});
+    await publishReplay(tabId, { running: false, mode, results });
+  }
+  return { ok: true, results };
+}
+
 async function startRecording({ tabId, streamId }) {
   const current = await getRec();
   if (current.recording) throw new Error('Already recording');
+  if (replayRunning) throw new Error('Wait for the replay to finish');
 
   const tab = await chrome.tabs.get(tabId);
   if (!/^(https?|file):/.test(tab.url ?? '')) {
@@ -166,6 +364,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: true };
       case 'stop':
         return stopRecording();
+      case 'replay-start': {
+        const tabId = msg.tabId ?? sender.tab?.id;
+        if (!tabId) return { ok: false, error: 'No tab to replay in' };
+        startReplay(tabId).catch((err) => console.warn('[pw-recorder] replay failed', err));
+        return { ok: true };
+      }
       case 'page-toggle': {
         if (sender.frameId !== 0 || !sender.tab?.id) return { ok: false };
         const rec = await getRec();

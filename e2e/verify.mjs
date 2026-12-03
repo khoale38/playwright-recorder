@@ -157,6 +157,43 @@ try {
   if (Object.values(expectations).includes(false)) throw new Error('Recorder expectations failed');
 
   await page.bringToFront();
+  console.log('\n----- in-browser replay -----');
+  await ctl.evaluate((t) => chrome.runtime.sendMessage({ type: 'replay-start', tabId: t }), tabId);
+  let replay;
+  for (let i = 0; i < 240; i++) {
+    await page.waitForTimeout(500);
+    replay = (await ctl.evaluate(() => chrome.storage.session.get('replay'))).replay;
+    if (replay && !replay.running) break;
+  }
+  for (const r of replay?.results ?? []) {
+    if (r.status !== 'passed') console.log(`  ${r.status.padEnd(7)} #${r.index + 1} ${r.label}${r.note ? `  -> ${r.note}` : ''}`);
+  }
+  const counts = (replay?.results ?? []).reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
+  console.log('replay mode:', replay?.mode, counts);
+  if (!replay || replay.running || counts.failed || counts.pending) throw new Error('In-browser replay failed');
+  const replayPanel = await page.evaluate(() => document.querySelector('pw-recorder-replay')?.dataset.status);
+  if (replayPanel !== 'passed') throw new Error(`Replay panel status: ${replayPanel}`);
+
+  const savedSteps = (await ctl.evaluate(() => chrome.storage.session.get('steps'))).steps;
+  await ctl.evaluate((url) => chrome.storage.session.set({ steps: [
+    { action: 'goto', url },
+    { action: 'click', locator: "getByRole('button', { name: 'Delete' })", selector: 'internal:role=button[name="Delete"i]' },
+  ] }), `${base}/index.html`);
+  await ctl.evaluate((t) => chrome.runtime.sendMessage({ type: 'replay-start', tabId: t }), tabId);
+  for (let i = 0; i < 60; i++) {
+    await page.waitForTimeout(500);
+    replay = (await ctl.evaluate(() => chrome.storage.session.get('replay'))).replay;
+    if (replay && !replay.running) break;
+  }
+  const strict = replay.results[1];
+  console.log('ambiguous locator replay:', strict.status, '-', strict.note);
+  if (strict.status !== 'failed' || !/strict mode violation: locator matches 2 elements/.test(strict.note)) {
+    throw new Error('Replay did not catch the strict-mode violation');
+  }
+  await ctl.evaluate((steps) => chrome.storage.session.set({ steps }), savedSteps);
+  await page.goto(`${base}/page2.html`);
+  await page.waitForTimeout(500);
+
   await page.keyboard.press('Alt+Shift+KeyR'); await page.waitForTimeout(800);
   const overlayOn = await page.evaluate(() => !!document.querySelector('pw-recorder-overlay'));
   await page.click('input[placeholder="Search docs"]'); await page.keyboard.type(' again'); await page.waitForTimeout(200);

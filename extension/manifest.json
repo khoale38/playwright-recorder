@@ -19,7 +19,8 @@
     "offscreen",
     "webNavigation",
     "downloads",
-    "alarms"
+    "alarms",
+    "debugger"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -252,3 +252,8 @@ export function generateTest(
   lines.push('});', '');
   return lines.join('\n');
 }
+
+export function stepCodes(steps) {
+  const ctx = makeContext(steps, { dynamic: false });
+  return steps.map((step, i) => stepLines(step, i, ctx).join(' ').replace(/^await /, ''));
+}

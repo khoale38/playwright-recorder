@@ -65,7 +65,14 @@
 
   const isTop = window.top === window;
   const FRAME_MSG = '__pwRecorderFrame';
-  const UNKNOWN_FRAME = ["locator('iframe').first()"];
+  const UNKNOWN_FRAME = { locators: ["locator('iframe').first()"], selectors: ['iframe >> nth=0'] };
+  const selectorByLocator = new Map();
+
+  function remember(pw, selector) {
+    const locator = pw.utils.asLocator('javascript', selector);
+    selectorByLocator.set(locator, selector);
+    return locator;
+  }
   let framePathPromise = null;
 
   function requestFramePath() {
@@ -77,7 +84,9 @@
         resolve(path);
       };
       const onReply = (e) => {
-        if (e.source === window.parent && e.data?.[FRAME_MSG] === 'path' && e.data.id === id) done(e.data.path);
+        if (e.source === window.parent && e.data?.[FRAME_MSG] === 'path' && e.data.id === id) {
+          done({ locators: e.data.path, selectors: e.data.selectors });
+        }
       };
       const timer = setTimeout(() => done(UNKNOWN_FRAME), 2000);
       addEventListener('message', onReply);
@@ -85,20 +94,32 @@
     });
   }
 
-  const framePath = () => (framePathPromise ??= isTop ? Promise.resolve([]) : requestFramePath());
+  const framePath = () =>
+    (framePathPromise ??= isTop ? Promise.resolve({ locators: [], selectors: [] }) : requestFramePath());
 
   addEventListener('message', async (e) => {
     if (e.data?.[FRAME_MSG] !== 'whoami' || !e.source) return;
     const iframe = [...document.querySelectorAll('iframe, frame')].find((f) => f.contentWindow === e.source);
     if (!iframe) return;
-    const path = [...(await framePath()), locatorFor(iframe)];
-    e.source.postMessage({ [FRAME_MSG]: 'path', id: e.data.id, path }, '*');
+    const parent = await framePath();
+    const locator = locatorFor(iframe);
+    const path = [...parent.locators, locator];
+    const selectors = [...parent.selectors, selectorByLocator.get(locator) ?? 'iframe'];
+    e.source.postMessage({ [FRAME_MSG]: 'path', id: e.data.id, path, selectors }, '*');
   });
 
   function send(step) {
     lastHoverLocator = step.action === 'hover' ? step.locator : null;
+    const withSelectors = {
+      ...step,
+      selector: step.selector ?? selectorByLocator.get(step.locator),
+      targetSelector: step.target ? selectorByLocator.get(step.target) : undefined,
+    };
     framePath()
-      .then((frame) => chrome.runtime.sendMessage({ type: 'step', step: frame.length ? { ...step, frame } : step }))
+      .then(({ locators, selectors }) => {
+        const full = locators.length ? { ...withSelectors, frame: locators, frameSelectors: selectors } : withSelectors;
+        return chrome.runtime.sendMessage({ type: 'step', step: full });
+      })
       .catch(() => {});
   }
 
@@ -390,7 +411,7 @@
     const pw = playwrightEngine();
     if (pw) {
       try {
-        return pw.utils.asLocator('javascript', pw.generateSelectorSimple(el));
+        return remember(pw, pw.generateSelectorSimple(el));
       } catch (err) {
         console.warn('[pw-recorder] Playwright could not generate a locator, using fallback', err);
       }
@@ -685,7 +706,7 @@
         const selector = pw.generateSelector(target, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector;
         const resolved = pw.querySelector(pw.parseSelector(selector), document, false);
         if (resolved && pw.utils.elementText(new Map(), resolved).normalized === text) {
-          return { action: 'assertText', locator: pw.utils.asLocator('javascript', selector), value: text };
+          return { action: 'assertText', locator: remember(pw, selector), value: text };
         }
       } catch (err) {
         console.warn('[pw-recorder] text assertion locator failed, using fallback', err);
@@ -731,17 +752,17 @@
 
   function structuralLocator(el, pw) {
     try {
-      const normal = pw.utils.asLocator('javascript', pw.generateSelectorSimple(el));
+      const normal = remember(pw, pw.generateSelectorSimple(el));
       if (!normal.includes('getByText(')) return normal;
       const textFree = pw.generateSelector(el, { testIdAttributeName: testIdAttrs[0], forTextExpect: true }).selector;
       const matches = pw.querySelectorAll(pw.parseSelector(textFree), document);
-      if (matches.length === 1 && matches[0] === el) return pw.utils.asLocator('javascript', textFree);
+      if (matches.length === 1 && matches[0] === el) return remember(pw, textFree);
       const role = pw.utils.getAriaRole(el);
       if (role) {
         const sameRole = pw.querySelectorAll(pw.parseSelector(`internal:role=${role}`), document);
         const index = sameRole.indexOf(el);
-        if (sameRole.length === 1) return `getByRole(${q(role)})`;
-        if (index >= 0) return `getByRole(${q(role)}).nth(${index})`;
+        if (sameRole.length === 1) return remember(pw, `internal:role=${role}`);
+        if (index >= 0) return remember(pw, `internal:role=${role} >> nth=${index}`);
       }
       return normal;
     } catch {
@@ -756,9 +777,13 @@
       const group = closestDeep(parentDeep(cur), GROUP_SELECTOR);
       if (!group) return null;
       const count = pw.querySelectorAll(pw.parseSelector(`internal:role=${role}`), group).length;
+      const groupLocator = structuralLocator(group, pw);
+      const locator = `${groupLocator}.getByRole(${q(role)})`;
+      const groupSelector = selectorByLocator.get(groupLocator);
+      if (groupSelector) selectorByLocator.set(locator, `${groupSelector} >> internal:role=${role}`);
       return {
         label: `has ${count} ${role}${count === 1 ? '' : 's'}`,
-        step: { action: 'assertCount', locator: `${structuralLocator(group, pw)}.getByRole(${q(role)})`, value: count },
+        step: { action: 'assertCount', locator, value: count },
       };
     }
     return null;
@@ -1099,7 +1124,7 @@
         pre{margin:0;padding:10px 12px;max-height:50vh;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre}
       </style>
       <div class="panel" role="dialog" aria-label="Generated Playwright test">
-        <header><b></b><span><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
+        <header><b></b><span><button class="replay">▶ Replay</button><button class="copy">Copy</button><button class="close" aria-label="Close">×</button></span></header>
         <pre></pre>
       </div>`;
     root.querySelector('pre').textContent = code;
@@ -1109,6 +1134,10 @@
       e.target.textContent = 'Copied';
     });
     root.querySelector('.close').addEventListener('click', () => host.remove());
+    root.querySelector('.replay').addEventListener('click', () => {
+      host.remove();
+      chrome.runtime.sendMessage({ type: 'replay-start' }).catch(() => {});
+    });
     (document.documentElement || document).appendChild(host);
   }
 
@@ -1140,6 +1169,261 @@
       }
       fn(e);
     }, true);
+  }
+
+  const REPLAY_TIMEOUT = 5000;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let replaying = false;
+
+  function replayEngine() {
+    const pw = playwrightEngine();
+    if (!pw) throw new Error('Playwright engine unavailable in this frame');
+    return pw;
+  }
+
+  async function waitForTarget(selector, { visible = true } = {}) {
+    if (!selector) throw new Error('step has no Playwright selector (re-record it)');
+    const pw = replayEngine();
+    const parsed = pw.parseSelector(selector);
+    const deadline = Date.now() + REPLAY_TIMEOUT;
+    for (;;) {
+      const found = pw.querySelectorAll(parsed, document);
+      if (found.length > 1) throw new Error(`strict mode violation: locator matches ${found.length} elements`);
+      if (found.length === 1 && (!visible || pw.utils.isElementVisible(found[0]))) return found[0];
+      if (Date.now() > deadline) throw new Error(found.length ? 'element is not visible' : 'no element matches the locator');
+      await sleep(100);
+    }
+  }
+
+  function expectSpec(step) {
+    const text = (string, extra = {}) => [{ string, normalizeWhiteSpace: true, ...extra }];
+    switch (step.action) {
+      case 'assertVisible': return { expression: 'to.be.visible' };
+      case 'assertHidden': return { expression: 'to.be.hidden' };
+      case 'assertText': return { expression: 'to.have.text', expectedText: text(step.value) };
+      case 'assertContainsText': return { expression: 'to.have.text', expectedText: text(step.value, { matchSubstring: true }) };
+      case 'assertValue': return { expression: 'to.have.value', expectedText: [{ string: step.value }] };
+      case 'assertChecked': return { expression: 'to.be.checked', expectedValue: { checked: true }, isNot: !step.value };
+      case 'assertEnabled': return { expression: 'to.be.enabled' };
+      case 'assertDisabled': return { expression: 'to.be.disabled' };
+      case 'assertEditable': return { expression: 'to.be.editable' };
+      case 'assertFocused': return { expression: 'to.be.focused' };
+      case 'assertEmpty': return { expression: 'to.be.empty' };
+      case 'assertAttribute': return { expression: 'to.have.attribute.value', expressionArg: step.name, expectedText: [{ string: step.value }] };
+      case 'assertClass': return { expression: 'to.contain.class', expectedText: [{ string: step.value }] };
+      case 'assertAccessibleName': return { expression: 'to.have.accessible.name', expectedText: text(step.value) };
+      case 'assertCount': return { expression: 'to.have.count', expectedNumber: Number(step.value) };
+      case 'assertURL': return { expression: 'to.have.url', expectedText: [{ regexSource: escapeRegExp(new URL(step.value).pathname) }] };
+      case 'assertTitle': return { expression: 'to.have.title', expectedText: text(step.value) };
+      default: throw new Error(`replay does not support ${step.action}`);
+    }
+  }
+
+  async function runExpect(step) {
+    const pw = replayEngine();
+    if (step.action === 'assertAriaSnapshot') {
+      const el = await waitForTarget(step.selector, { visible: false });
+      const deadline = Date.now() + REPLAY_TIMEOUT;
+      for (;;) {
+        const received = pw.ariaSnapshot(el, { mode: 'codegen' }).trim();
+        if (received === step.value.trim()) return {};
+        if (Date.now() > deadline) throw new Error(`ARIA snapshot differs:\n${received}`);
+        await sleep(100);
+      }
+    }
+    const spec = { isNot: false, ...expectSpec(step) };
+    const isArray = spec.expression === 'to.have.count';
+    const pageLevel = spec.expression === 'to.have.url' || spec.expression === 'to.have.title';
+    const parsed = step.selector && !pageLevel ? pw.parseSelector(step.selector) : null;
+    const deadline = Date.now() + REPLAY_TIMEOUT;
+    for (;;) {
+      const found = parsed ? pw.querySelectorAll(parsed, document) : [];
+      if (!isArray && !pageLevel && found.length > 1) throw new Error(`strict mode violation: locator matches ${found.length} elements`);
+      let received = 'no element matches the locator';
+      const waitingForElement = !isArray && !pageLevel && !found.length && spec.expression !== 'to.be.hidden';
+      if (!waitingForElement) {
+        const result = await pw.expect(found[0] ?? (pageLevel ? document.documentElement : null), spec, found, true);
+        if (result.matches !== spec.isNot) return {};
+        received = result.received?.value;
+      }
+      if (Date.now() > deadline) throw new Error(`expected ${spec.isNot ? 'not ' : ''}${spec.expression}, received ${JSON.stringify(received)}`);
+      await sleep(100);
+    }
+  }
+
+  function selectAllIn(el) {
+    if (el.matches?.('input, textarea')) el.select();
+    else if (el.isContentEditable) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
+  }
+
+  async function localReplayOp(op, step) {
+    const pw = replayEngine();
+    const selector = op.useTarget ? step.targetSelector : step.selector;
+    switch (op.kind) {
+      case 'point': {
+        const el = await waitForTarget(selector);
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        await sleep(50);
+        const r = el.getBoundingClientRect();
+        return { point: { x: r.left + r.width / 2, y: r.top + r.height / 2 } };
+      }
+      case 'focusSelect': {
+        const el = pw.retarget(await waitForTarget(selector), 'follow-label');
+        if (!el.matches('input, textarea') && !el.isContentEditable) throw new Error('element is not an input, textarea or contenteditable');
+        el.focus();
+        selectAllIn(el);
+        return {};
+      }
+      case 'focus':
+        (await waitForTarget(selector)).focus();
+        return {};
+      case 'checked': {
+        const el = pw.retarget(await waitForTarget(selector), 'follow-label');
+        return { checked: el.matches('input') ? el.checked : el.getAttribute('aria-checked') === 'true' };
+      }
+      case 'select': {
+        const el = pw.retarget(await waitForTarget(selector), 'follow-label');
+        if (el.tagName !== 'SELECT') throw new Error('element is not a <select>');
+        const wanted = [].concat(step.value);
+        const options = [...el.options];
+        for (const want of wanted) {
+          if (!options.some((o) => o.value === want || o.label === want)) throw new Error(`no option "${want}"`);
+        }
+        for (const o of options) o.selected = wanted.includes(o.value) || wanted.includes(o.label);
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return {};
+      }
+      case 'expect':
+        return runExpect(step);
+      case 'synthetic': {
+        const el = await waitForTarget(selector);
+        if (step.action === 'hover') el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true }));
+        else if (step.action === 'dblclick') el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true }));
+        else el.click();
+        return {};
+      }
+      case 'syntheticFill': {
+        const el = pw.retarget(await waitForTarget(selector), 'follow-label');
+        el.focus();
+        if (el.isContentEditable) el.textContent = step.value;
+        else el.value = step.value;
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return {};
+      }
+      default:
+        throw new Error(`unknown replay operation ${op.kind}`);
+    }
+  }
+
+  function askFrame(frameEl, frameSelectors, op, step) {
+    return new Promise((resolve, reject) => {
+      const id = Math.random().toString(36).slice(2);
+      const timer = setTimeout(() => finish({ error: 'iframe did not answer' }), REPLAY_TIMEOUT * 3);
+      function finish(data) {
+        removeEventListener('message', onReply);
+        clearTimeout(timer);
+        if (data.error) reject(new Error(data.error));
+        else resolve(data.result);
+      }
+      function onReply(e) {
+        if (e.source === frameEl.contentWindow && e.data?.[FRAME_MSG] === 'replay-done' && e.data.id === id) finish(e.data);
+      }
+      addEventListener('message', onReply);
+      frameEl.contentWindow.postMessage({ [FRAME_MSG]: 'replay', id, frameSelectors, op, step }, '*');
+    });
+  }
+
+  async function replayOp(frameSelectors, op, step) {
+    if (!frameSelectors?.length) return localReplayOp(op, step);
+    const frameEl = await waitForTarget(frameSelectors[0]);
+    if (op.kind === 'point') frameEl.scrollIntoView({ block: 'nearest' });
+    const result = await askFrame(frameEl, frameSelectors.slice(1), op, step);
+    if (result?.point) {
+      const r = frameEl.getBoundingClientRect();
+      const style = getComputedStyle(frameEl);
+      result.point = {
+        x: result.point.x + r.left + frameEl.clientLeft + parseFloat(style.paddingLeft),
+        y: result.point.y + r.top + frameEl.clientTop + parseFloat(style.paddingTop),
+      };
+    }
+    return result;
+  }
+
+  addEventListener('message', async (e) => {
+    if (e.data?.[FRAME_MSG] !== 'replay' || e.source !== window.parent || !replaying) return;
+    try {
+      const result = await replayOp(e.data.frameSelectors, e.data.op, e.data.step);
+      e.source.postMessage({ [FRAME_MSG]: 'replay-done', id: e.data.id, result }, '*');
+    } catch (err) {
+      e.source.postMessage({ [FRAME_MSG]: 'replay-done', id: e.data.id, error: err.message }, '*');
+    }
+  });
+
+  const REPLAY_ICONS = { pending: '○', running: '◌', passed: '✓', failed: '✗', skipped: '–' };
+
+  function renderReplay({ results, running, mode }) {
+    let host = document.querySelector('pw-recorder-replay');
+    if (!host) {
+      document.querySelector('pw-recorder-result')?.remove();
+      host = document.createElement('pw-recorder-replay');
+      host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;';
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = `
+        <style>
+          .panel{width:min(560px,calc(100vw - 32px));background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:8px;
+            box-shadow:0 4px 16px rgba(0,0,0,.25);font:12px system-ui,sans-serif}
+          header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #dadce0;font-size:13px}
+          button{font:inherit;padding:2px 8px;border:1px solid #dadce0;border-radius:6px;background:#fff;cursor:pointer}
+          ol{margin:0;padding:6px 0;max-height:45vh;overflow:auto;list-style:none}
+          li{display:grid;grid-template-columns:16px 1fr;gap:6px;padding:3px 12px;font:11px/1.4 ui-monospace,Menlo,monospace}
+          li .note{grid-column:2;color:#5f6368;font-family:system-ui,sans-serif;white-space:pre-wrap}
+          .passed .icon{color:#188038}.failed .icon,.failed .note{color:#d93025}.running{background:#e8f0fe}.skipped .icon{color:#5f6368}
+          .code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        </style>
+        <div class="panel" role="dialog" aria-label="Replay">
+          <header><b class="title"></b><button class="close" aria-label="Close">×</button></header>
+          <ol></ol>
+        </div>`;
+      root.querySelector('.close').addEventListener('click', () => host.remove());
+      host.__root = root;
+      (document.documentElement || document).appendChild(host);
+    }
+    const root = host.__root;
+    const passed = results.filter((r) => r.status === 'passed').length;
+    const failed = results.find((r) => r.status === 'failed');
+    const skipped = results.filter((r) => r.status === 'skipped').length;
+    const status = running ? 'running' : failed ? 'failed' : 'passed';
+    root.querySelector('.title').textContent = running
+      ? `Replaying… ${passed}/${results.length}`
+      : failed
+        ? `Replay failed at step ${failed.index + 1}`
+        : `Replay passed · ${passed} steps${skipped ? `, ${skipped} skipped` : ''}${mode === 'synthetic' ? ' (synthetic input)' : ''}`;
+    root.querySelector('ol').replaceChildren(...results.map((r) => {
+      const li = document.createElement('li');
+      li.className = r.status;
+      li.innerHTML = '<span class="icon"></span><span class="code"></span>';
+      li.querySelector('.icon').textContent = REPLAY_ICONS[r.status];
+      li.querySelector('.code').textContent = r.label;
+      li.querySelector('.code').title = r.label;
+      if (r.note) {
+        const note = document.createElement('span');
+        note.className = 'note';
+        note.textContent = r.note;
+        li.appendChild(note);
+      }
+      return li;
+    }));
+    root.querySelector('.running')?.scrollIntoView({ block: 'nearest' });
+    host.dataset.status = status;
+    host.dataset.summary = failed ? `step ${failed.index + 1}: ${failed.note}` : `${passed}/${results.length} passed${skipped ? `, ${skipped} skipped` : ''}`;
   }
 
   function retireOrphan() {
@@ -1183,6 +1467,17 @@
     } else if (msg.type === 'assert') {
       if (recording && msg.kind === 'menu') openPicker(elementUnderPointer(), pointer?.x ?? 0, pointer?.y ?? 0);
       else if (recording) (msg.kind === 'hidden' ? armHiddenAtPointer : assertVisibleAtPointer)();
+      sendResponse({ ok: true });
+    } else if (msg.type === 'replay-mode') {
+      replaying = msg.on;
+      sendResponse({ ok: true });
+    } else if (msg.type === 'replay-op') {
+      replayOp(msg.step.frameSelectors, msg.op, msg.step)
+        .then((result) => sendResponse({ ok: true, result }))
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+    } else if (msg.type === 'replay-progress') {
+      renderReplay(msg);
       sendResponse({ ok: true });
     } else if (msg.type === 'recording') {
       setRecording(msg.on, msg.options);

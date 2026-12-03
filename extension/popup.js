@@ -41,6 +41,7 @@ function render() {
       })
     : '// Press "Start recording", then interact with the page.';
   for (const id of ['copy', 'download', 'clear']) $(id).disabled = !steps.length;
+  $('replay').disabled = !steps.length || recording;
   $('optUnique').disabled = !options.dynamic;
 }
 
@@ -113,6 +114,13 @@ async function init() {
   for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
+  $('replay').addEventListener('click', async () => {
+    showError();
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const res = await chrome.runtime.sendMessage({ type: 'replay-start', tabId: tab?.id });
+    if (!res?.ok) showError(res?.error ?? 'Could not start replay');
+    else window.close();
+  });
   $('copy').addEventListener('click', async () => {
     await navigator.clipboard.writeText($('code').textContent);
     $('copy').textContent = 'Copied';
