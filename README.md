@@ -14,6 +14,7 @@ Records a browser tab (WebM video + mouse/keyboard interactions) and turns the s
 2. Click the extension → **Start recording**. A red `● REC` badge and a cursor highlight appear on the page.
 3. Interact normally. To add assertions, point at an element and:
    - **Alt+click**: assert its text or value, instead of clicking it.
+   - **Alt+Shift+click**: open the **assertion picker**, a filterable menu of every assertion that fits the element right now. Type to filter, ↑/↓ and Enter to pick, Esc to close.
    - **Your "visible" shortcut**: assert it's visible (`toBeVisible()`).
    - **Your "hidden" shortcut**: assert it disappears (`toBeHidden()`). The element gets a dashed orange outline, and the step is recorded at the moment it hides, so it lands after the click that hid it. Press again on the same element to cancel.
 4. Open the popup → **Stop**. Copy or download the `.spec.ts`, and download the `.webm` video.
@@ -36,6 +37,28 @@ The visible/hidden shortcuts have **no default keys**. Bind your own at `chrome:
 | Alt+click | `toHaveText`, `toHaveValue`, `toBeChecked`, `toBeVisible` |
 | Visible / hidden shortcut on the element under the cursor | `toBeVisible()` / `toBeHidden()` |
 | Address-bar navigation / reload | `page.goto(url)` / `page.reload()` |
+
+### Assertion picker
+
+Alt+Shift+click (or your "assertion picker" shortcut) lists only what applies to the element's current state:
+
+| Picker option | Generated code |
+| --- | --- |
+| is visible | `toBeVisible()` |
+| has text / contains text | `toHaveText()` / `toContainText()` |
+| has value | `toHaveValue()` |
+| is checked / is not checked | `toBeChecked()` / `not.toBeChecked()` |
+| is enabled / is disabled / is editable | `toBeEnabled()` / `toBeDisabled()` / `toBeEditable()` |
+| is focused / is empty | `toBeFocused()` / `toBeEmpty()` |
+| has accessible name | `toHaveAccessibleName()`, for icon buttons and slotted text |
+| has `aria-expanded` / `aria-selected` / `aria-pressed` / `aria-current` / `href` / `placeholder` / `title` | `toHaveAttribute(name, value)` |
+| has class `active` / `selected` / `open` / … | `toContainClass()` (state-like class names only) |
+| has N rows / listitems / options / tabs | `toHaveCount(N)` on the enclosing table, list or tab list |
+| matches ARIA snapshot | `toMatchAriaSnapshot()`, using the YAML Playwright's codegen produces, for the enclosing list or table |
+| matches screenshot | `toHaveScreenshot()`. The baseline is written on the first run. |
+| page URL / page title | `expect(page).toHaveURL(/\/path/)` / `toHaveTitle()` |
+
+Containers used for counts and snapshots get a locator that doesn't depend on their text (e.g. `getByRole('table')`), so the assertion doesn't break when the rows change.
 
 ### Dynamic tests
 
