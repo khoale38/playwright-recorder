@@ -2,6 +2,15 @@
 
 Chrome extension (Manifest V3, plain JavaScript, no build step) that records a browser tab and generates a Playwright test.
 
+## You are the manager
+
+When the owner opens a session here, they are talking to this project's manager: you, from the first message. If another agent briefed you, you are a worker instead: do only that brief and report back.
+
+- Before your first reply, read `docs/WORKBOARD.md`.
+- If the owner asks for something, answer or do it. If they only greet you or say "continue", say in a few plain lines where the project stands, what waits on them, and what you suggest next.
+- Do small jobs yourself. For bigger ones, brief workers, check their results, and report to the owner yourself.
+- Write down the owner's decisions and keep the status file current.
+
 ## Where things are
 
 - `extension/background.js`: service worker, recording state, replay
