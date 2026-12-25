@@ -36,7 +36,7 @@ To try it by hand, load `extension/` as an unpacked extension in `chrome://exten
 
 - Read `docs/WORKBOARD.md` first and take the next approved item. Keep it current.
 - Push straight to `main` once `npm run verify` passes. No pull requests. Only the owner submits to the Chrome Web Store.
-- Commit and push before ending a session. Never leave work on one computer only.
+- Always finish, then commit and push, before ending a session. Never push half-done work.
 
 ## Done when
 
