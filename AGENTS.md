@@ -35,7 +35,7 @@ To try it by hand, load `extension/` as an unpacked extension in `chrome://exten
 ## How work runs
 
 - Read `docs/WORKBOARD.md` first and take the next approved item. Keep it current.
-- Work on a branch and open a pull request. The owner merges and submits to the Chrome Web Store.
+- Push straight to `main` once `npm run verify` passes. No pull requests. Only the owner submits to the Chrome Web Store.
 - Commit and push before ending a session. Never leave work on one computer only.
 
 ## Done when
