@@ -42,8 +42,8 @@ function render() {
         pinClock: options.pinClock,
       })
     : '// Press "Start recording", then interact with the page.';
-  for (const id of ['copy', 'download', 'clear', 'edit']) $(id).disabled = !steps.length;
-  $('replay').disabled = !steps.length || recording;
+  for (const id of ['copy', 'download', 'edit']) $(id).disabled = !steps.length;
+  for (const id of ['replay', 'clear']) $(id).disabled = !steps.length || recording;
   $('optUnique').disabled = !options.dynamic;
 }
 

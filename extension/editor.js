@@ -88,6 +88,7 @@ function insertAssertion(i, action, defaultValue) {
     frame: base.frame,
     frameSelectors: base.frameSelectors,
     group: base.group,
+    page: base.page,
   };
   if (defaultValue !== undefined) step.value = defaultValue;
   editing = defaultValue !== undefined && action !== 'assertChecked' ? i + 1 : null;

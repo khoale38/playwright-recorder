@@ -128,23 +128,33 @@
   }
   let framePathPromise = null;
 
-  function requestFramePath() {
+  // Pages can read and forge window messages, so those only carry ids. Content goes through the extension.
+  const relayed = new Map();
+  const relayWaiters = new Map();
+  const relay = (key, data) => chrome.runtime.sendMessage({ type: 'frame-relay', key, data });
+
+  function receiveRelay(key, timeout) {
+    if (relayed.has(key)) {
+      const data = relayed.get(key);
+      relayed.delete(key);
+      return Promise.resolve(data);
+    }
     return new Promise((resolve) => {
-      const id = Math.random().toString(36).slice(2);
-      const done = (path) => {
-        removeEventListener('message', onReply);
+      const done = (data) => {
         clearTimeout(timer);
-        resolve(path);
+        relayWaiters.delete(key);
+        resolve(data);
       };
-      const onReply = (e) => {
-        if (e.source === window.parent && e.data?.[FRAME_MSG] === 'path' && e.data.id === id) {
-          done({ locators: e.data.path, selectors: e.data.selectors });
-        }
-      };
-      const timer = setTimeout(() => done(UNKNOWN_FRAME), 2000);
-      addEventListener('message', onReply);
-      window.parent.postMessage({ [FRAME_MSG]: 'whoami', id }, '*');
+      const timer = setTimeout(done, timeout);
+      relayWaiters.set(key, done);
     });
+  }
+
+  async function requestFramePath() {
+    const id = Math.random().toString(36).slice(2);
+    const path = receiveRelay(`path:${id}`, 2000);
+    window.parent.postMessage({ [FRAME_MSG]: 'whoami', id }, '*');
+    return (await path) ?? UNKNOWN_FRAME;
   }
 
   const framePath = () =>
@@ -156,9 +166,9 @@
     if (!iframe) return;
     const parent = await framePath();
     const locator = locatorFor(iframe);
-    const path = [...parent.locators, locator];
+    const locators = [...parent.locators, locator];
     const selectors = [...parent.selectors, selectorByLocator.get(locator) ?? 'iframe'];
-    e.source.postMessage({ [FRAME_MSG]: 'path', id: e.data.id, path, selectors }, '*');
+    relay(`path:${e.data.id}`, { locators, selectors }).catch(() => {});
   });
 
   function send(step, { quiet = false } = {}) {
@@ -562,6 +572,9 @@
     el.tagName === 'TEXTAREA' ||
     el.isContentEditable;
 
+  const shownPasswords = new WeakSet();
+  const isSecret = (el) => el.type === 'password' || shownPasswords.has(el) || /(current|new)-password/.test(el.autocomplete ?? '');
+
   const isCheckable = (el) => el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio');
 
   function labelsCheckable(el) {
@@ -584,11 +597,15 @@
 
   let mutationCount = 0;
   new MutationObserver((muts) => {
-    for (const m of muts) mutationCount += m.type === 'childList' ? m.addedNodes.length : 1;
+    for (const m of muts) {
+      if (m.attributeName === 'type') {
+        if (m.oldValue?.toLowerCase() === 'password') shownPasswords.add(m.target);
+      } else mutationCount += m.type === 'childList' ? m.addedNodes.length : 1;
+    }
     if (pendingHidden.size) checkPendingHidden();
   }).observe(document, {
-    childList: true, subtree: true, attributes: true,
-    attributeFilter: ['style', 'class', 'hidden', 'aria-expanded', 'open'],
+    childList: true, subtree: true, attributes: true, attributeOldValue: true,
+    attributeFilter: ['style', 'class', 'hidden', 'aria-expanded', 'open', 'type'],
   });
 
   let hoverEl = null;
@@ -877,6 +894,7 @@
   function snapshotOption(target, pw) {
     const candidates = [closestDeep(target, GROUP_SELECTOR), closestItem(target, pw), target.children.length ? target : null];
     for (const el of candidates.filter(Boolean)) {
+      if (deepQuery(el, 'input').some((input) => isSecret(input) && input.value)) continue;
       let yaml;
       try {
         yaml = pw.ariaSnapshot(el, { mode: 'codegen' }).trim();
@@ -905,7 +923,8 @@
     const isField = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
     const shown = norm(flatText(target));
     if (isField && !isCheckable(target)) {
-      add(`has value "${clip(target.value)}"`, { action: 'assertValue', value: target.value, sensitive: target.type === 'password' });
+      const sensitive = isSecret(target);
+      add(sensitive ? 'has value from E2E_PASSWORD' : `has value "${clip(target.value)}"`, { action: 'assertValue', value: sensitive ? '' : target.value, sensitive });
     } else if (!isField && shown && textPlaywrightCompares(target) === shown) {
       if (shown.length <= 120) options.push({ label: `has text "${clip(shown)}"`, step: textAssertion(target, shown) });
       const part = shown.length > 60 ? shown.slice(0, 60).replace(/\s+\S*$/, '') : shown;
@@ -1085,7 +1104,8 @@
     const target = assertionTarget(node);
     if (isCheckable(target)) send({ action: 'assertChecked', locator: locatorFor(target), value: target.checked });
     else if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
-      send({ action: 'assertValue', locator: locatorFor(target), value: target.value, sensitive: target.type === 'password' });
+      const sensitive = isSecret(target);
+      send({ action: 'assertValue', locator: locatorFor(target), value: sensitive ? '' : target.value, sensitive });
     } else {
       const shown = norm(flatText(target));
       const compared = textPlaywrightCompares(target);
@@ -1209,7 +1229,8 @@
       const raw = deepTarget(e);
       const el = raw.isContentEditable ? raw.closest('[contenteditable]:not([contenteditable=false])') ?? raw : raw;
       if (!isTextEntry(el)) return;
-      const sensitive = el.type === 'password';
+      const sensitive = isSecret(el);
+      if (sensitive) shownPasswords.add(el);
       send({
         action: 'fill',
         locator: locatorFor(el),
@@ -1356,7 +1377,7 @@
       case 'assertClass': return { expression: 'to.contain.class', expectedText: [{ string: step.value }] };
       case 'assertAccessibleName': return { expression: 'to.have.accessible.name', expectedText: text(step.value) };
       case 'assertCount': return { expression: 'to.have.count', expectedNumber: Number(step.value) };
-      case 'assertURL': return { expression: 'to.have.url', expectedText: [{ regexSource: escapeRegExp(new URL(step.value).pathname) }] };
+      case 'assertURL': return { expression: 'to.have.url', expectedText: [{ regexSource: escapeRegExp(new URL(step.value, location.href).pathname) }] };
       case 'assertTitle': return { expression: 'to.have.title', expectedText: text(step.value) };
       default: throw new Error(`replay does not support ${step.action}`);
     }
@@ -1465,22 +1486,14 @@
     }
   }
 
-  function askFrame(frameEl, frameSelectors, op, step) {
-    return new Promise((resolve, reject) => {
-      const id = Math.random().toString(36).slice(2);
-      const timer = setTimeout(() => finish({ error: 'iframe did not answer' }), Math.max(REPLAY_TIMEOUT * 3, (op.timeout ?? 0) + 5000));
-      function finish(data) {
-        removeEventListener('message', onReply);
-        clearTimeout(timer);
-        if (data.error) reject(new Error(data.error));
-        else resolve(data.result);
-      }
-      function onReply(e) {
-        if (e.source === frameEl.contentWindow && e.data?.[FRAME_MSG] === 'replay-done' && e.data.id === id) finish(e.data);
-      }
-      addEventListener('message', onReply);
-      frameEl.contentWindow.postMessage({ [FRAME_MSG]: 'replay', id, frameSelectors, op, step }, '*');
-    });
+  async function askFrame(frameEl, frameSelectors, op, step) {
+    const id = Math.random().toString(36).slice(2);
+    const answer = receiveRelay(`done:${id}`, Math.max(REPLAY_TIMEOUT * 3, (op.timeout ?? 0) + 5000));
+    await relay(`op:${id}`, { frameSelectors, op, step });
+    frameEl.contentWindow.postMessage({ [FRAME_MSG]: 'replay', id }, '*');
+    const { result, error } = (await answer) ?? { error: 'iframe did not answer' };
+    if (error) throw new Error(error);
+    return result;
   }
 
   async function replayOp(frameSelectors, op, step) {
@@ -1501,12 +1514,12 @@
 
   addEventListener('message', async (e) => {
     if (e.data?.[FRAME_MSG] !== 'replay' || e.source !== window.parent || !replaying) return;
-    try {
-      const result = await replayOp(e.data.frameSelectors, e.data.op, e.data.step);
-      e.source.postMessage({ [FRAME_MSG]: 'replay-done', id: e.data.id, result }, '*');
-    } catch (err) {
-      e.source.postMessage({ [FRAME_MSG]: 'replay-done', id: e.data.id, error: err.message }, '*');
-    }
+    const { id } = e.data;
+    const request = await receiveRelay(`op:${id}`, REPLAY_TIMEOUT);
+    if (!request) return;
+    const answer = await replayOp(request.frameSelectors, request.op, request.step)
+      .then((result) => ({ result }), (err) => ({ error: err.message }));
+    relay(`done:${id}`, answer).catch(() => {});
   });
 
   const REPLAY_ICONS = { pending: '○', running: '◌', passed: '✓', failed: '✗', skipped: '–' };
@@ -1636,8 +1649,14 @@
     } else if (msg.type === 'recheck-summary') {
       showRecheckSummary(msg.total, msg.results);
       sendResponse({ ok: true });
+    } else if (msg.type === 'frame-relay') {
+      const waiter = relayWaiters.get(msg.key);
+      if (waiter) waiter(msg.data);
+      else if (replaying) relayed.set(msg.key, msg.data);
+      sendResponse({ ok: true });
     } else if (msg.type === 'replay-mode') {
       replaying = msg.on;
+      if (!replaying) relayed.clear();
       sendResponse({ ok: true });
     } else if (msg.type === 'replay-op') {
       replayOp(msg.step.frameSelectors, msg.op, msg.step)

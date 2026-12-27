@@ -21,20 +21,22 @@ async function startVideo(streamId) {
   recorder.start(1000);
 }
 
-function stopVideo(id) {
-  return new Promise((resolve) => {
-    if (!recorder || recorder.state === 'inactive') return resolve(0);
-    recorder.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
-      const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
-      await saveVideo(id, blob);
-      recorder = null;
-      stream = null;
-      chunks = [];
-      resolve(blob.size);
-    };
-    recorder.stop();
-  });
+async function stopVideo(id) {
+  if (!recorder) return 0;
+  // Closing the recorded tab ends the stream, which stops the recorder before we ask it to.
+  if (recorder.state !== 'inactive') {
+    await new Promise((resolve) => {
+      recorder.onstop = resolve;
+      recorder.stop();
+    });
+  }
+  stream.getTracks().forEach((t) => t.stop());
+  const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+  recorder = null;
+  stream = null;
+  chunks = [];
+  if (blob.size) await saveVideo(id, blob);
+  return blob.size;
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

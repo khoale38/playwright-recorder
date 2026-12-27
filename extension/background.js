@@ -562,7 +562,19 @@ async function startReplay(tabId, { from = 0 } = {}) {
   return { ok: true, results };
 }
 
-async function startRecording({ tabId, streamId }) {
+let starting = false;
+async function startRecording(request) {
+  if (starting) throw new Error('Already recording');
+  starting = true;
+  try {
+    await beginRecording(request);
+  } finally {
+    starting = false;
+  }
+}
+
+async function beginRecording({ tabId, streamId }) {
+  await stopping?.catch(() => {});
   const current = await getRec();
   if (current.recording) throw new Error('Already recording');
   if (replayRunning) throw new Error('Wait for the replay to finish');
@@ -574,6 +586,7 @@ async function startRecording({ tabId, streamId }) {
 
   await ensureContentScript(tabId);
   const options = await getOptions();
+  const { steps: previousSteps = [] } = await chrome.storage.session.get('steps');
 
   await chrome.storage.session.set({
     rec: {
@@ -587,13 +600,18 @@ async function startRecording({ tabId, streamId }) {
     pointerFrameId: 0,
   });
 
-  if (streamId) {
-    await ensureOffscreen();
-    const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-video', streamId });
-    if (!res?.ok) throw new Error(res?.error ?? 'Could not start video capture');
+  try {
+    if (streamId) {
+      await ensureOffscreen();
+      const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-video', streamId });
+      if (!res?.ok) throw new Error(res?.error ?? 'Could not start video capture');
+    }
+    await chrome.tabs.sendMessage(tabId, { type: 'recording', on: true, options });
+  } catch (err) {
+    await chrome.storage.session.set({ rec: current, steps: previousSteps });
+    if (streamId) await closeOffscreen();
+    throw err;
   }
-
-  await chrome.tabs.sendMessage(tabId, { type: 'recording', on: true, options });
   await chrome.action.setBadgeBackgroundColor({ color: '#d93025' });
   await chrome.action.setBadgeText({ text: 'REC' });
 }
@@ -618,7 +636,13 @@ async function showResultInPage(tabId) {
     }, { frameId: 0 }).catch(() => {});
 }
 
-async function stopRecording({ showResult = false } = {}) {
+let stopping = null;
+function stopRecording(opts) {
+  stopping ??= finishRecording(opts).finally(() => (stopping = null));
+  return stopping;
+}
+
+async function finishRecording({ showResult = false } = {}) {
   const rec = await getRec();
   if (!rec.recording) return { ok: true };
 
@@ -629,17 +653,21 @@ async function stopRecording({ showResult = false } = {}) {
   }
 
   let videoSize = 0;
+  let videoError;
   if (rec.video) {
     try {
       const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-video', id: rec.id });
       videoSize = res?.size ?? 0;
-    } finally {
-      await closeOffscreen();
+      if (!res?.ok) videoError = res?.error ?? 'unknown error';
+    } catch (err) {
+      videoError = err.message;
     }
+    await closeOffscreen().catch(() => {});
   }
   await queue;
   await saveToHistory(rec, videoSize);
   if (showResult) await showResultInPage(rec.tabId);
+  if (videoError) return { ok: false, error: `The steps were saved, but the video was not: ${videoError}` };
   return { ok: true, videoSize };
 }
 
@@ -675,7 +703,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await startRecording({ tabId: sender.tab.id });
         return { ok: true };
       }
+      case 'frame-relay':
+        await chrome.tabs.sendMessage(sender.tab.id, msg);
+        return { ok: true };
       case 'clear':
+        await stopping?.catch(() => {});
+        if ((await getRec()).recording) return { ok: false, error: 'Stop recording before clearing' };
         await chrome.storage.session.remove(['steps', 'rec']);
         return { ok: true };
       case 'hello': {

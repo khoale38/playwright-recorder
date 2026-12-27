@@ -30,7 +30,7 @@ The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at 
 | Click / right-click / modifier-click | `locator.click({ button, modifiers })` |
 | Double-click | `locator.dblclick()` |
 | Typing | `locator.fill(value)` (consecutive keystrokes merged) |
-| Password fields | `fill(process.env.E2E_PASSWORD ?? '')`, never stored |
+| Password fields, also while "show password" is on | `fill(process.env.E2E_PASSWORD ?? '')`, never stored |
 | Enter / Escape / arrows / shortcuts | `locator.press(key)` or `page.keyboard.press(key)` |
 | Checkbox / radio | `check()` / `uncheck()` |
 | `<select>` | `selectOption(value)` |
@@ -107,7 +107,7 @@ Alt+Shift+click (or your "assertion picker" shortcut) lists only what applies to
 | has `aria-expanded` / `aria-selected` / `aria-pressed` / `aria-current` / `href` / `placeholder` / `title` | `toHaveAttribute(name, value)` |
 | has class `active` / `selected` / `open` / … | `toContainClass()` (state-like class names only) |
 | has N rows / listitems / options / tabs | `toHaveCount(N)` on the enclosing table, list or tab list |
-| matches ARIA snapshot | `toMatchAriaSnapshot()`, using the YAML Playwright's codegen produces, for the enclosing list or table |
+| matches ARIA snapshot | `toMatchAriaSnapshot()`, using the YAML Playwright's codegen produces, for the enclosing list or table. Not offered when it would contain a filled-in password |
 | matches screenshot | `toHaveScreenshot()`. The baseline is written on the first run. |
 | page URL / page title | `expect(page).toHaveURL(/\/path/)` / `toHaveTitle()` |
 
@@ -303,7 +303,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced suites
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced, safety suites
 ```
 
 ## Limitations

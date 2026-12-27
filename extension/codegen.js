@@ -122,6 +122,8 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
   const byIndex = new Map(data.map((e) => [e.index, e]));
   const origin = dynamic && startUrl ? new URL(startUrl).origin : null;
 
+  const onOrigin = (url) => !!origin && (url === origin || url.startsWith(`${origin}/`));
+
   const known = (i) => data.filter((e) => e.index < i).sort((a, b) => b.value.length - a.value.length);
 
   return {
@@ -138,9 +140,9 @@ function makeContext(steps, { dynamic, uniqueText, startUrl }) {
       return exact ? `data.${exact.key}` : dynamic ? dynamicLiteral(raw, known(i)) : q(raw);
     },
     input: (step, i) => (byIndex.has(i) ? `data.${byIndex.get(i).key}` : q(step.value)),
-    url: (url) => (origin && url.startsWith(origin) ? q(url.slice(origin.length) || '/') : q(url)),
+    url: (url) => (onOrigin(url) ? q(url.slice(origin.length) || '/') : q(url)),
     urlMatcher: (url) => {
-      if (!origin || !url.startsWith(origin)) return q(url);
+      if (!onOrigin(url)) return q(url);
       return regexLiteral(new URL(url).pathname);
     },
   };
@@ -289,7 +291,7 @@ function wrappedLines(steps, i, ctx, names) {
   let body = stepLines(step, i, ctx);
   if (step.action.startsWith('assert') && step.retry) {
     body = [
-      'await expect(async () => {',
+      `await expect${step.soft ? '.soft' : ''}(async () => {`,
       ...(step.retry === 'reload' ? [`  await ${pg}.reload();`] : []),
       ...body.map((line) => `  ${line}`),
       '}).toPass({ timeout: 30_000 });',
