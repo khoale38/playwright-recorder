@@ -47,6 +47,13 @@ To try it by hand, load `extension/` as an unpacked extension in `chrome://exten
 - Push straight to `main` once `npm run verify` passes. No pull requests. Only the owner submits to the Chrome Web Store.
 - Always finish, then commit and push, before ending a session. Never push half-done work.
 
+## Skills
+
+- `project-workflow-architect`: only when changing how this project works: this file, or project skills.
+- `smart-orchestration`: before briefing workers, choosing effort, or picking who reviews.
+- `ui-ux-pro-max`: before any work on a screen: readable text, contrast, spacing, touch and keyboard. A new look is the owner's choice. In a game it does not decide the art style.
+- `orca-cli`: for worktrees, other agents' chats, and trying a page in Orca's browser.
+
 ## Done when
 
 `npm run verify` passes, the changed flow was tried in a real browser, someone other than the author reviewed it, and anything not checked is stated.
