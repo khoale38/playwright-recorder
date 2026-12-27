@@ -2,17 +2,25 @@
 
 ## Approved, in order
 
-Nothing yet. The owner adds or approves items here.
+1. Password cleaner for old recordings (owner said go, 2026-12-27). See In progress.
 
 ## In progress
 
-Nothing.
+Two pieces, being finished together by one background job (`/tmp/pwr2/run.sh`, started 2026-12-27 evening):
+
+- **Half done, never run in a browser:** slow saves survive Chrome stopping the background worker; text boxes named as passwords are private; new checks `verify-options`, `verify-shortcuts`, `verify-worker`. Saved on the local branch `safety-followup` in this folder. Not pushed.
+- **Password cleaner:** Codex writes it on top of that branch in `/tmp/pwr2/job`, from the brief `/tmp/pwr2/brief.md`.
+- **Results:** `/tmp/pwr2/RESULT.md` (suites, proof on the old code, Gemini review), `/tmp/pwr2/codex.md` (what Codex wrote).
+- **Next step:** read RESULT.md, read the diff in `/tmp/pwr2/job` against `origin/main`, fix what failed, rerun `npm run verify` while holding the heavy-work slot, then commit to main and push. An empty Gemini answer is not a pass. If `/tmp` was emptied, start again from the branch and the decision below.
 
 ## Needs owner
 
-- What should come next for this extension? Proposed 2026-12-27, recommended first: (1) clean passwords out of recordings made before 2026-12-27; (2) file uploads that work without hand-editing; (3) Chrome Web Store preparation, with nothing submitted.
-- Recordings made before 2026-12-27 can still hold a password, if it was checked with Alt+click or the assertion picker, or typed while "show password" was on. Delete those recordings, or approve proposal 1.
-- Answers typed into a browser `prompt()` box are recorded as plain text, as the README says. Keep that, or hide them like passwords?
+- Still open, asked 2026-12-27: file uploads that work without hand-editing, and Chrome Web Store preparation (nothing submitted). Neither is approved.
+
+## Decisions
+
+- 2026-12-27, owner: build a cleaner that removes the passwords it can identify from old recordings without deleting the recordings. It must say plainly that passwords typed with "show password" on cannot be found and that those recordings should be deleted. The original stays safe until the cleaned one is written.
+- 2026-12-27, owner: answers typed into browser `prompt()` boxes stay saved as plain text, as the README says.
 
 ## Known gaps
 
