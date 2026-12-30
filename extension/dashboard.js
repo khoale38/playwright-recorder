@@ -41,8 +41,8 @@ function button(label, onClick, className = '') {
 
 async function remove(entry) {
   await deleteVideo(entry.id).catch(() => {});
-  const { history: current = [] } = await chrome.storage.local.get('history');
-  await chrome.storage.local.set({ history: current.filter((h) => h.id !== entry.id) });
+  const result = await chrome.runtime.sendMessage({ type: 'delete-recording', id: entry.id });
+  if (!result?.ok) throw new Error(result?.error ?? 'Could not delete recording');
 }
 
 function card(entry) {
@@ -137,6 +137,25 @@ function render() {
 async function init() {
   ({ history = [] } = await chrome.storage.local.get('history'));
   $('search').addEventListener('input', render);
+  $('clean-passwords').addEventListener('click', async () => {
+    const status = $('clean-status');
+    const button = $('clean-passwords');
+    button.disabled = true;
+    status.textContent = 'Checking saved recordings…';
+    try {
+      const result = await chrome.runtime.sendMessage({ type: 'clean-passwords' });
+      if (!result?.ok) throw new Error(result?.error ?? 'Could not clean recordings');
+      const count = result.sessionRemoved ? ` Also removed ${result.sessionRemoved} value${result.sessionRemoved === 1 ? '' : 's'} from the current session.` : '';
+      const warning = ' Passwords typed while “show password” was on cannot be found, so delete recordings where that was done. Videos are not changed.';
+      status.textContent = result.removed
+        ? `Removed ${result.removed} saved password value${result.removed === 1 ? '' : 's'} from ${result.recordings} recording${result.recordings === 1 ? '' : 's'}.${count}${warning}`
+        : `No saved passwords were found.${count}${warning}`;
+    } catch (err) {
+      status.textContent = `Could not remove saved passwords: ${err.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.history) return;
     history = changes.history.newValue ?? [];

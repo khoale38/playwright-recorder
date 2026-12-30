@@ -30,7 +30,7 @@ The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at 
 | Click / right-click / modifier-click | `locator.click({ button, modifiers })` |
 | Double-click | `locator.dblclick()` |
 | Typing | `locator.fill(value)` (consecutive keystrokes merged) |
-| Password fields, also while "show password" is on | `fill(process.env.E2E_PASSWORD ?? '')`, never stored |
+| Password fields, also while shown as text, and text, search, phone, URL or number boxes and text areas named or labelled as a password | `fill(process.env.E2E_PASSWORD ?? '')`, never stored |
 | Enter / Escape / arrows / shortcuts | `locator.press(key)` or `page.keyboard.press(key)` |
 | Checkbox / radio | `check()` / `uncheck()` |
 | `<select>` | `selectOption(value)` |
@@ -48,6 +48,7 @@ The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at 
 - **⬇ .webm**: downloads the video to watch in your local player (QuickTime, VLC, or drag it into a Chrome tab). Greyed out when the recording had no video.
 - **Search**: by test name, page URL or date.
 - **Delete**: click twice. It removes the recording and its video.
+- **Remove saved passwords**: clears the passwords it can identify from saved recordings and the current session without deleting any recording. It finds values recorded as private, values in boxes named as passwords (including inside ARIA snapshots), and the same value of 4 characters or more elsewhere in that recording. Those steps then use `E2E_PASSWORD`. It is refused while recording or replaying, and if saving fails your recordings are left as they were. It cannot find a password typed while “show password” was on in a box not named as a password, so delete recordings where that was done. It does not look inside web addresses. Videos are not changed. If the extension is loaded unpacked, reload it in `chrome://extensions` after updating.
 
 Changes you make in the step editor after stopping are saved to that recording. Recordings and videos stay in the extension's local storage (`unlimitedStorage`) until you delete them; the header shows how much video you're keeping.
 
@@ -303,7 +304,7 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced, safety suites
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced, password cleanup, safety, options, shortcuts, worker suites
 ```
 
 ## Limitations

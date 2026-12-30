@@ -437,6 +437,7 @@ async function init() {
       render();
     }
     if (area !== 'session') return;
+    if (changes.passwordsCleanedAt) history.length = 0;
     if (changes.rec) rec = changes.rec.newValue ?? { recording: false };
     if (changes.replay) replay = changes.replay.newValue ?? null;
     if (changes.steps && JSON.stringify(changes.steps.newValue ?? []) !== JSON.stringify(steps)) {

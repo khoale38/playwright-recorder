@@ -1,4 +1,5 @@
 import { appendStep, generateTest, primaryTestIdAttribute, stepCodes } from './codegen.js';
+import { cleanSteps } from './clean.js';
 
 const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow' };
 
@@ -18,10 +19,90 @@ function mutateHistory(fn) {
   historyQueue = historyQueue
     .then(async () => {
       const { history = [] } = await chrome.storage.local.get('history');
-      await chrome.storage.local.set({ history: fn(history) });
+      await chrome.storage.local.set({ history: await fn(history) });
     })
     .catch((err) => console.error('[pw-recorder] history update failed', err));
   return historyQueue;
+}
+
+function queueHistory(work) {
+  const operation = historyQueue.then(work);
+  historyQueue = operation.catch((err) => console.error('[pw-recorder] history update failed', err));
+  return operation;
+}
+
+// Storage hands objects back with their keys sorted, so compare them in one order.
+const canonical = (value) =>
+  JSON.stringify(value, (_key, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
+
+async function writeChecked(key, value) {
+  await chrome.storage.local.set({ [key]: value });
+  const stored = (await chrome.storage.local.get(key))[key];
+  if (canonical(stored) !== canonical(value)) throw new Error('Could not verify the saved recordings');
+}
+
+let cleaning = null;
+function cleanPasswords() {
+  cleaning ??= removePasswords().finally(() => (cleaning = null));
+  return cleaning;
+}
+
+async function removePasswords() {
+  const busy = 'Stop recording or replay before removing saved passwords';
+  if (starting || replayRunning) throw new Error(busy);
+  // A stop still in progress has not saved its recording yet.
+  await stopping?.catch(() => {});
+  return queueHistory(async () => {
+    if ((await getRec()).recording) throw new Error(busy);
+    const [{ history = [] }, { steps = [] }] = await Promise.all([
+      chrome.storage.local.get('history'), chrome.storage.session.get('steps'),
+    ]);
+    const results = history.map((entry) => {
+      const result = cleanSteps(entry.steps ?? []);
+      return { entry: result.removed ? { ...entry, steps: result.steps } : entry, removed: result.removed };
+    });
+    const current = cleanSteps(steps);
+    const summary = {
+      ok: true,
+      removed: results.reduce((n, result) => n + result.removed, 0),
+      recordings: results.filter((result) => result.removed).length,
+      sessionRemoved: current.removed,
+    };
+    const temporaryKey = 'passwordCleanTemp';
+    await chrome.storage.local.remove(temporaryKey);
+    if (!summary.removed && !summary.sessionRemoved) return summary;
+    const updated = results.map((result) => result.entry);
+    let replaced;
+    try {
+      await writeChecked(temporaryKey, updated);
+      await writeChecked('history', updated);
+      // Read again: the step editor writes these directly and may have saved since.
+      const { steps: latest = [] } = await chrome.storage.session.get('steps');
+      const cleaned = cleanSteps(latest);
+      summary.sessionRemoved = cleaned.removed;
+      if (cleaned.removed) {
+        replaced = latest;
+        await chrome.storage.session.set({ steps: cleaned.steps });
+      }
+      // Tells an open step editor to drop undo states that may still hold a password.
+      await chrome.storage.session.set({ passwordsCleanedAt: Date.now() });
+      await chrome.storage.local.remove(temporaryKey);
+      return summary;
+    } catch (err) {
+      await writeChecked('history', history).catch((e) => console.error('[pw-recorder] could not restore history', e));
+      if (replaced) await chrome.storage.session.set({ steps: replaced }).catch(() => {});
+      await chrome.storage.local.remove(temporaryKey).catch(() => {});
+      throw err;
+    }
+  });
+}
+
+async function deleteRecording(id) {
+  return queueHistory(async () => {
+    const { history = [] } = await chrome.storage.local.get('history');
+    await chrome.storage.local.set({ history: history.filter((entry) => entry.id !== id) });
+    return { ok: true };
+  });
 }
 
 async function saveToHistory(rec, videoSize) {
@@ -47,9 +128,16 @@ async function saveToHistory(rec, videoSize) {
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'session' || !changes.steps?.newValue) return;
+  const duringCleanup = !!cleaning;
   const rec = await getRec();
   if (rec.recording || !rec.id) return;
-  await mutateHistory((history) => history.map((h) => (h.id === rec.id ? { ...h, steps: changes.steps.newValue } : h)));
+  await mutateHistory(async (history) => {
+    // A cleanup may have run while this waited, so prefer what the session holds now.
+    const now = await chrome.storage.session.get(['rec', 'steps']);
+    const steps = now.rec?.id === rec.id && now.steps ? now.steps : changes.steps.newValue;
+    const safe = duringCleanup ? cleanSteps(steps).steps : steps;
+    return history.map((h) => (h.id === rec.id ? { ...h, steps: safe } : h));
+  });
 });
 
 async function getRec() {
@@ -68,7 +156,7 @@ const PAGE_SCRIPTS = ['page-hooks.js'];
 const pageOf = (step) => step.page ?? 'page';
 const aliasOf = (rec, tabId) => rec.pages?.[tabId] ?? (tabId === rec.tabId ? 'page' : null);
 const WATCHED_FILES = [
-  'manifest.json', 'background.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
+  'manifest.json', 'background.js', 'clean.js', 'codegen.js', 'content.js', 'offscreen.html', 'offscreen.js',
   'popup.html', 'popup.css', 'popup.js', 'editor.html', 'editor.css', 'editor.js', 'videoStore.js',
   'dashboard.html', 'dashboard.css', 'dashboard.js',
   'vendor/playwright-injected.js', 'page-hooks.js',
@@ -177,24 +265,43 @@ function attachResponse(steps, req, alias) {
 }
 
 const pendingRequests = new Map();
+let pendingStore = Promise.resolve();
+// Chrome may stop this worker while a slow save is still running, so the request is also kept in session storage.
+function storePending(change) {
+  pendingStore = pendingStore
+    .then(async () => {
+      const { pendingRequests: stored = {} } = await chrome.storage.session.get('pendingRequests');
+      change(stored);
+      await chrome.storage.session.set({ pendingRequests: stored });
+    })
+    .catch((err) => console.error('[pw-recorder] pending request update failed', err));
+  return pendingStore;
+}
 const requestWatchers = new Set();
 const REQUEST_FILTER = { urls: ['<all_urls>'], types: ['xmlhttprequest'] };
 
-chrome.webRequest.onBeforeRequest.addListener((d) => {
+chrome.webRequest.onBeforeRequest.addListener(async (d) => {
   if (d.tabId < 0) return;
   const info = describeRequest(d);
-  if (info) pendingRequests.set(d.requestId, { ...info, tabId: d.tabId, t: d.timeStamp });
+  if (!info) return;
+  const req = { ...info, tabId: d.tabId, t: d.timeStamp };
+  pendingRequests.set(d.requestId, req);
+  const rec = await getRec();
+  if (rec.recording && aliasOf(rec, d.tabId) && pendingRequests.has(d.requestId)) await storePending((stored) => (stored[d.requestId] = req));
 }, REQUEST_FILTER, ['requestBody']);
 
 async function requestFinished(d, status) {
-  const req = pendingRequests.get(d.requestId);
+  if (d.tabId < 0 || d.method === 'GET') return;
+  const req = pendingRequests.get(d.requestId) ?? (await chrome.storage.session.get('pendingRequests')).pendingRequests?.[d.requestId];
   if (!req) return;
   pendingRequests.delete(d.requestId);
   req.status = status;
   for (const watcher of [...requestWatchers]) watcher(req);
   const rec = await getRec();
   const alias = rec.recording && aliasOf(rec, req.tabId);
-  if (alias) await mutateSteps((steps) => attachResponse(steps, req, alias));
+  if (!alias) return;
+  storePending((stored) => delete stored[d.requestId]);
+  await mutateSteps((steps) => attachResponse(steps, req, alias));
 }
 chrome.webRequest.onCompleted.addListener((d) => requestFinished(d, d.statusCode), REQUEST_FILTER);
 chrome.webRequest.onErrorOccurred.addListener((d) => requestFinished(d, 0), REQUEST_FILTER);
@@ -575,6 +682,7 @@ async function startRecording(request) {
 
 async function beginRecording({ tabId, streamId }) {
   await stopping?.catch(() => {});
+  await cleaning?.catch(() => {});
   const current = await getRec();
   if (current.recording) throw new Error('Already recording');
   if (replayRunning) throw new Error('Wait for the replay to finish');
@@ -665,6 +773,7 @@ async function finishRecording({ showResult = false } = {}) {
     await closeOffscreen().catch(() => {});
   }
   await queue;
+  await storePending((stored) => Object.keys(stored).forEach((id) => delete stored[id]));
   await saveToHistory(rec, videoSize);
   if (showResult) await showResultInPage(rec.tabId);
   if (videoError) return { ok: false, error: `The steps were saved, but the video was not: ${videoError}` };
@@ -708,9 +817,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: true };
       case 'clear':
         await stopping?.catch(() => {});
+        await cleaning?.catch(() => {});
         if ((await getRec()).recording) return { ok: false, error: 'Stop recording before clearing' };
         await chrome.storage.session.remove(['steps', 'rec']);
         return { ok: true };
+      case 'clean-passwords':
+        return cleanPasswords();
+      case 'delete-recording':
+        return deleteRecording(msg.id);
       case 'hello': {
         const rec = await getRec();
         const recording = !!(rec.recording && aliasOf(rec, sender.tab?.id));

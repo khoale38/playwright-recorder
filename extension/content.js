@@ -573,7 +573,13 @@
     el.isContentEditable;
 
   const shownPasswords = new WeakSet();
-  const isSecret = (el) => el.type === 'password' || shownPasswords.has(el) || /(current|new)-password/.test(el.autocomplete ?? '');
+  const namesPassword = (text) => {
+    const words = (text ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
+    return /\b(password|passwd|pwd|passcode|passphrase)\d*\b(?! hint)/i.test(words);
+  };
+  const isSecret = (el) =>
+    el.type === 'password' || shownPasswords.has(el) || /(current|new)-password/.test(el.autocomplete ?? '') ||
+    (['text', 'search', 'tel', 'url', 'number', 'textarea'].includes(el.type) && [el.name, el.id, el.placeholder, labelText(el)].some(namesPassword));
 
   const isCheckable = (el) => el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio');
 
@@ -894,7 +900,7 @@
   function snapshotOption(target, pw) {
     const candidates = [closestDeep(target, GROUP_SELECTOR), closestItem(target, pw), target.children.length ? target : null];
     for (const el of candidates.filter(Boolean)) {
-      if (deepQuery(el, 'input').some((input) => isSecret(input) && input.value)) continue;
+      if (deepQuery(el, 'input, textarea').some((input) => isSecret(input) && input.value)) continue;
       let yaml;
       try {
         yaml = pw.ariaSnapshot(el, { mode: 'codegen' }).trim();
