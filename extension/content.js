@@ -187,7 +187,7 @@
       }
       if (withSelectors.health.level === 'warn' && !quiet) toast(`⚠ ${step.locator}: ${withSelectors.health.reasons[0]}`);
     }
-    framePath()
+    return framePath()
       .then(({ locators, selectors }) => {
         const full = locators.length ? { ...withSelectors, frame: locators, frameSelectors: selectors } : withSelectors;
         return chrome.runtime.sendMessage({ type: 'step', step: full });
@@ -195,6 +195,35 @@
       .catch(() => {});
   }
 
+
+  const MAX_UPLOAD_BYTES = 1024 * 1024;
+  const MAX_SELECTION_BYTES = 4 * MAX_UPLOAD_BYTES;
+
+  const readFile = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ mimeType: file.type || 'application/octet-stream', data: reader.result.slice(reader.result.indexOf(',') + 1) });
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+
+  function recordUpload(el) {
+    const files = [...el.files];
+    const uploadId = Math.random().toString(36).slice(2);
+    const keep = options.embedFiles !== false && !el.webkitdirectory && files.length && files.every((f) => f.size <= MAX_UPLOAD_BYTES) &&
+      files.reduce((n, f) => n + f.size, 0) <= MAX_SELECTION_BYTES;
+    // Read now: the page may empty the input as soon as this event reaches it.
+    const reading = keep ? Promise.all(files.map(readFile)) : null;
+    const sent = send({ action: 'upload', locator: locatorFor(el), value: files.map((f) => f.name), uploadId });
+    if (!reading) {
+      if (files.length) toast('⚠ The uploaded file was not copied into the test (over 1 MB a file or 4 MB in all, a folder, or copying is off).');
+      return;
+    }
+    Promise.all([reading, sent])
+      .then(([contents]) => chrome.runtime.sendMessage({ type: 'upload-content', uploadId, files: contents }))
+      .then((res) => res?.kept === false && toast('⚠ The uploaded file was not copied: this recording already holds 4 MB of files.'))
+      .catch(() => toast('⚠ The uploaded file could not be read, so the test will need it added by hand.'));
+  }
 
   function isHidden(el) {
     if (el.closest('[aria-hidden="true"]')) return true;
@@ -1254,7 +1283,7 @@
         const values = [...el.selectedOptions].map((o) => o.value);
         send({ action: 'select', locator: locatorFor(el), value: el.multiple ? values : values[0], field: fieldInfo(el) });
       } else if (el.tagName === 'INPUT' && el.type === 'file') {
-        send({ action: 'upload', locator: locatorFor(el), value: [...el.files].map((f) => f.name) });
+        recordUpload(el);
       }
     },
 
@@ -1465,6 +1494,18 @@
           if (!options.some((o) => o.value === want || o.label === want)) throw new Error(`no option "${want}"`);
         }
         for (const o of options) o.selected = wanted.includes(o.value) || wanted.includes(o.label);
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return {};
+      }
+      case 'setFiles': {
+        const el = pw.retarget(await waitForTarget(selector, { visible: false }), 'follow-label');
+        const transfer = new DataTransfer();
+        step.files.forEach((file, i) => {
+          const bytes = Uint8Array.from(atob(file.data), (ch) => ch.charCodeAt(0));
+          transfer.items.add(new File([bytes], step.value[i], { type: file.mimeType }));
+        });
+        el.files = transfer.files;
         el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         return {};

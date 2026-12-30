@@ -1,7 +1,7 @@
-import { appendStep, generateTest, primaryTestIdAttribute, stepCodes } from './codegen.js';
+import { appendStep, attachFiles, generateTest, primaryTestIdAttribute, stepCodes } from './codegen.js';
 import { cleanSteps } from './clean.js';
 
-const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow' };
+const DEFAULT_OPTIONS = { video: true, hover: true, testName: 'recorded flow', embedFiles: true };
 
 let queue = Promise.resolve();
 function mutateSteps(fn) {
@@ -193,7 +193,7 @@ async function reloadIfSourcesChanged() {
   }
 }
 
-if (isUnpacked) {
+if (isUnpacked && chrome.alarms) {
   chrome.alarms.create('auto-reload', { periodInMinutes: 0.5 });
   chrome.alarms.onAlarm.addListener((alarm) => alarm.name === 'auto-reload' && reloadIfSourcesChanged().catch(() => {}));
   setInterval(() => reloadIfSourcesChanged().catch(() => {}), 1500);
@@ -501,7 +501,10 @@ async function runReplayStep(tabId, step, mode) {
       return {};
     }
     case 'upload':
-      return { skipped: 'file uploads need real fixture files' };
+      if (step.files?.length !== step.value.length) return { skipped: 'the file contents were not copied into this recording' };
+      await pageOp(tabId, step, { kind: 'setFiles' });
+      await settle(tabId);
+      return {};
     case 'assertScreenshot':
       return { skipped: 'screenshots are compared by Playwright only' };
     case 'closePage':
@@ -629,6 +632,7 @@ async function startReplay(tabId, { from = 0 } = {}) {
   let mode = 'cdp';
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
+    await cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
   } catch {
     mode = 'synthetic';
   }
@@ -857,6 +861,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const step = alias === 'page' ? msg.step : { ...msg.step, page: alias };
         await mutateSteps((steps) => appendStep(steps, { ...step, t: Date.now() }));
         return { ok: true };
+      }
+      case 'upload-content': {
+        const rec = await getRec();
+        if (!aliasOf(rec, sender.tab?.id)) return { ok: false };
+        let kept = false;
+        await mutateSteps((steps) => {
+          const next = attachFiles(steps, msg.uploadId, msg.files);
+          kept = next !== steps;
+          return next;
+        });
+        return { ok: true, kept };
       }
       default:
         return { ok: false, error: `Unknown message ${msg.type}` };

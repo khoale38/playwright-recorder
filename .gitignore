@@ -5,6 +5,7 @@ e2e/playwright-report/
 .DS_Store
 e2e/.auth/
 e2e/tenant/
+dist/
 .env
 .env.*
 !.env.example

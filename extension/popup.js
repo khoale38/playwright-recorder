@@ -8,6 +8,7 @@ const DEFAULT_OPTIONS = {
   dynamic: true,
   uniqueText: false,
   pinClock: false,
+  embedFiles: true,
   testName: 'recorded flow',
   testIdAttributes: 'data-testid, data-test-id, data-test, data-cy, data-qa',
 };
@@ -28,7 +29,7 @@ function render() {
   $('status').classList.toggle('rec', recording);
   $('start').hidden = recording;
   $('stop').hidden = !recording;
-  for (const id of ['optVideo', 'testName', 'testIdAttrs']) $(id).disabled = recording;
+  for (const id of ['optVideo', 'testName', 'testIdAttrs', 'optFiles']) $(id).disabled = recording;
 
   const steps = state.steps ?? [];
   $('stepCount').textContent = `${steps.length} step${steps.length === 1 ? '' : 's'}`;
@@ -62,6 +63,7 @@ async function saveOptions() {
     dynamic: $('optDynamic').checked,
     uniqueText: $('optUnique').checked,
     pinClock: $('optPinClock').checked,
+    embedFiles: $('optFiles').checked,
   };
   await chrome.storage.local.set({ options });
   render();
@@ -113,8 +115,9 @@ async function init() {
   $('optDynamic').checked = options.dynamic;
   $('optUnique').checked = options.uniqueText;
   $('optPinClock').checked = options.pinClock;
+  $('optFiles').checked = options.embedFiles;
 
-  for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique', 'optPinClock']) $(id).addEventListener('change', saveOptions);
+  for (const id of ['testName', 'testIdAttrs', 'optVideo', 'optHover', 'optDynamic', 'optUnique', 'optPinClock', 'optFiles']) $(id).addEventListener('change', saveOptions);
   $('start').addEventListener('click', start);
   $('stop').addEventListener('click', stop);
   $('dashboard').addEventListener('click', async () => {

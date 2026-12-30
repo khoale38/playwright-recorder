@@ -146,7 +146,7 @@ async function init() {
       const result = await chrome.runtime.sendMessage({ type: 'clean-passwords' });
       if (!result?.ok) throw new Error(result?.error ?? 'Could not clean recordings');
       const count = result.sessionRemoved ? ` Also removed ${result.sessionRemoved} value${result.sessionRemoved === 1 ? '' : 's'} from the current session.` : '';
-      const warning = ' Passwords typed while “show password” was on cannot be found, so delete recordings where that was done. Videos are not changed.';
+      const warning = ' Passwords typed while “show password” was on cannot be found, so delete recordings where that was done. Videos and uploaded files are not changed.';
       status.textContent = result.removed
         ? `Removed ${result.removed} saved password value${result.removed === 1 ? '' : 's'} from ${result.recordings} recording${result.recordings === 1 ? '' : 's'}.${count}${warning}`
         : `No saved passwords were found.${count}${warning}`;

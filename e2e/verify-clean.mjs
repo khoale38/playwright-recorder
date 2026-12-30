@@ -74,7 +74,7 @@ try {
 
   await put(seed, sessionSeed);
   const before = await read();
-  const message = await run('Videos are not changed.');
+  const message = await run('Videos and uploaded files are not changed.');
   const after = await read();
   const stored = JSON.stringify(after);
   checks['removes every identifiable password from history and session and leaves no temporary copy'] =
@@ -91,7 +91,7 @@ try {
     return code.includes('process.env.E2E_PASSWORD') && !secrets.some((s) => code.includes(s));
   });
   checks['announces the count and both limits'] = /^Removed \d+ saved password values from 5 recordings\./.test(message) &&
-    message.includes('Passwords typed while “show password” was on cannot be found') && message.includes('Videos are not changed.');
+    message.includes('Passwords typed while “show password” was on cannot be found') && message.includes('Videos and uploaded files are not changed.');
 
   await run('No saved passwords');
   checks['a second run changes nothing'] = same(await read(), after);
@@ -138,7 +138,7 @@ try {
     };
   });
   await dashboard.evaluate(() => void chrome.runtime.sendMessage({ type: 'stop' }));
-  const stopping = await run('Videos are not changed.');
+  const stopping = await run('Videos and uploaded files are not changed.');
   const stopped = await read();
   checks['waits for a recording that is still being saved'] =
     stopping.includes('from 1 recording.') && !JSON.stringify(stopped).includes('session-secret') && entry(stopped, 'live')?.steps.length === 2;

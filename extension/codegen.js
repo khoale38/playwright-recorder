@@ -6,6 +6,16 @@ const sameTarget = (a, b) =>
 
 const pageOf = (step) => step.page ?? 'page';
 
+// Steps live in session storage, which holds 10 MB in all, and base64 adds a third.
+const UPLOAD_TOTAL_LIMIT = 4 * 1024 * 1024;
+const decodedBytes = ({ data }) => (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+
+export function attachFiles(steps, uploadId, files) {
+  const total = [...steps.flatMap((s) => s.files ?? []), ...files].reduce((n, f) => n + decodedBytes(f), 0);
+  if (total > UPLOAD_TOTAL_LIMIT) return steps;
+  return steps.map((s) => (s.uploadId === uploadId ? { ...s, files } : s));
+}
+
 export function appendStep(steps, incoming) {
   const out = [...steps];
   let step = incoming;
@@ -20,6 +30,10 @@ export function appendStep(steps, incoming) {
   const last = out.at(-1);
 
   switch (step.action) {
+    case 'upload':
+      // Replaying the click would only open the system file chooser.
+      if (last?.action === 'click' && sameTarget(last, step)) out.pop();
+      break;
     case 'fill': {
       const isPlainClick = (s) =>
         (s?.action === 'click' || s?.action === 'dblclick') && sameTarget(s, step) && !s.modifiers?.length && !s.button;
@@ -207,8 +221,16 @@ function stepLines(step, i, ctx) {
       const v = Array.isArray(step.value) ? `[${step.value.map(q).join(', ')}]` : ctx.input(step, i);
       return [`await ${loc}.selectOption(${v});`];
     }
-    case 'upload':
-      return [`await ${loc}.setInputFiles([${step.value.map(q).join(', ')}]); // TODO: point these at real fixture files`];
+    case 'upload': {
+      const names = `[${step.value.map(q).join(', ')}]`;
+      if (!step.value.length) return [`await ${loc}.setInputFiles([]);`];
+      if (step.files?.length !== step.value.length) {
+        return [`await ${loc}.setInputFiles(${names}); // TODO: file contents were not copied; point these at real files`];
+      }
+      const payloads = step.value.map((name, n) =>
+        `{ name: ${q(name)}, mimeType: ${q(step.files[n].mimeType)}, buffer: Buffer.from(${q(step.files[n].data)}, 'base64') }`);
+      return [`await ${loc}.setInputFiles(${payloads.length === 1 ? payloads[0] : `[${payloads.join(', ')}]`});`];
+    }
     case 'drag':
       return [`await ${loc}.dragTo(${ctx.loc(step.target, i, step.frame, pg)});`];
     case 'assertText':
@@ -363,5 +385,8 @@ export function generateTest(
 
 export function stepCodes(steps) {
   const ctx = makeContext(steps, { dynamic: false });
-  return steps.map((step, i) => stepLines(step, i, ctx).join(' ').replace(/^await /, ''));
+  return steps.map((step, i) =>
+    step.action === 'upload'
+      ? `${ctx.loc(step.locator, i, step.frame, pageOf(step))}.setInputFiles([${step.value.map(q).join(', ')}])`
+      : stepLines(step, i, ctx).join(' ').replace(/^await /, ''));
 }

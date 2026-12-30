@@ -48,7 +48,7 @@ The visible/hidden/recheck shortcuts have **no default keys**. Bind your own at 
 - **⬇ .webm**: downloads the video to watch in your local player (QuickTime, VLC, or drag it into a Chrome tab). Greyed out when the recording had no video.
 - **Search**: by test name, page URL or date.
 - **Delete**: click twice. It removes the recording and its video.
-- **Remove saved passwords**: clears the passwords it can identify from saved recordings and the current session without deleting any recording. It finds values recorded as private, values in boxes named as passwords (including inside ARIA snapshots), and the same value of 4 characters or more elsewhere in that recording. Those steps then use `E2E_PASSWORD`. It is refused while recording or replaying, and if saving fails your recordings are left as they were. It cannot find a password typed while “show password” was on in a box not named as a password, so delete recordings where that was done. It does not look inside web addresses. Videos are not changed. If the extension is loaded unpacked, reload it in `chrome://extensions` after updating.
+- **Remove saved passwords**: clears the passwords it can identify from saved recordings and the current session without deleting any recording. It finds values recorded as private, values in boxes named as passwords (including inside ARIA snapshots), and the same value of 4 characters or more elsewhere in that recording. Those steps then use `E2E_PASSWORD`. It is refused while recording or replaying, and if saving fails your recordings are left as they were. It cannot find a password typed while “show password” was on in a box not named as a password, so delete recordings where that was done. It does not look inside web addresses. Videos and uploaded files are not changed. If the extension is loaded unpacked, reload it in `chrome://extensions` after updating.
 
 Changes you make in the step editor after stopping are saved to that recording. Recordings and videos stay in the extension's local storage (`unlimitedStorage`) until you delete them; the header shows how much video you're keeping.
 
@@ -87,7 +87,7 @@ Check a recording straight away in your own signed-in tab, with no Playwright in
 - **Playwright's rules:** each step uses the **Playwright selector** stored with it. Before acting, replay waits up to 5 s for exactly one visible match. More than one match fails immediately with `strict mode violation`, as it would in Playwright.
 - **Assertions:** checked with **Playwright's own in-page `expect` evaluator**, retrying for up to 5 s. ARIA snapshots are compared as exact text, because full template matching needs Playwright's Node side.
 - **Results:** each step shows ✓ / ✗ / – live in a panel on the page. Replay stops at the first failure and shows the reason.
-- **Skipped steps:** passwords (from `E2E_PASSWORD`), file uploads and screenshot assertions.
+- **Skipped steps:** passwords (from `E2E_PASSWORD`), screenshot assertions, and uploads whose contents were not copied.
 - **Fallback:** if another debugger is already attached to the tab, replay falls back to simulated events. That covers clicks, fills and selects; key presses and drags are skipped.
 
 Recordings made before this feature have no stored selectors and need re-recording.
@@ -304,13 +304,18 @@ On failure, the trace and video are kept in `test-results/`. `e2e/.auth/` and `e
 `e2e/` loads the unpacked extension into headless Chromium, drives a demo app (form, created item, banner shown and dismissed, hover menu, duplicate buttons, drag and drop, page navigation), then runs the generated specs with Playwright:
 
 ```bash
-cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced, password cleanup, safety, options, shortcuts, worker suites
+cd e2e && npm install && npx playwright install chromium && npm run verify   # recorder + replay, step editor, recheck, dashboard, advanced, password cleanup, uploads, safety, options, shortcuts, worker suites
 ```
+
+## Store package
+
+`node scripts/package.mjs` writes the Chrome Web Store zip to `dist/`. It uploads nothing. The listing text, permission reasons and open points are in [docs/store/listing.md](docs/store/listing.md), and the privacy policy is [PRIVACY.md](PRIVACY.md). `node e2e/store-assets.mjs` redraws the icons and screenshots (run it from `e2e/`).
 
 ## Limitations
 
 - Chrome/Chromium only (MV3 + `tabCapture` + offscreen documents).
 - Locators are unique when recorded. Text that also appears elsewhere later (e.g. a status name that's also a badge) can become ambiguous on replay. A `data-testid` in the app is the robust fix.
 - Hover detection is heuristic. Turn it off in the popup if a page animates constantly.
-- File uploads emit a `setInputFiles` with the original file names. Point those at real fixtures.
+- With **Copy uploaded files into the test** ticked (the default), a file chosen through a file input is copied into the recording and the test, so the test runs as downloaded. Limits: 1 MB per file and 4 MB per recording. Larger files, folders, and files dropped onto a page are not copied; the test then has a TODO with the file names, or no step for a drop.
+- **A copied file is part of the test.** Anyone who gets the `.spec.ts` gets the file. Untick **Copy uploaded files into the test** before uploading anything private.
 - Response waits match a request by path, method and GraphQL operation name. Batched GraphQL requests are matched by path and method only.
