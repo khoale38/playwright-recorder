@@ -11,6 +11,7 @@ Nothing.
 ## Needs owner
 
 - Your old recordings have not been opened or changed. To clean them: reload the extension in `chrome://extensions`, open Dashboard, press **Remove saved passwords**. Recommended: do it, and delete any recording made with "show password" on.
+- Delete the old local branch `safety-followup`? Its work is on `main` in rewritten form (compared 2026-12-30), so git will only delete it with force. Recommended: yes.
 - Asked 2026-12-27, not approved: file uploads that work without hand-editing, and Chrome Web Store preparation (nothing submitted).
 
 ## Decisions
